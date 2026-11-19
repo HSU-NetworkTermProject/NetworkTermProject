@@ -1,13 +1,14 @@
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Color;
 import java.awt.FlowLayout;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.Socket;
-import java.awt.Color;
 import java.util.HashMap;
 import java.util.Map;
+
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.DefaultListCellRenderer;
@@ -23,10 +24,10 @@ import javax.swing.SwingUtilities;
 public class GameClient extends JFrame {
     private final JTextField hostField = new JTextField("localhost", 12);
     private final JTextField portField = new JTextField("5000", 5);
-    private final JTextField roomCodeField = new JTextField(6);
+    private final JTextField roomCodeField = new JTextField(3);
     private final JTextField nameField = new JTextField(10);
     private final JComboBox<String> characterBox = new JComboBox<>(new String[] {
-        "캐릭터 선택", "초록 캐릭터", "한성 고양이", "HSU 후드", "닭 친구들"
+        "캐릭터 선택", "상찌", "한성냥이", "상상부기", "꼬꼬&꾸꾸"
     });
     private final JButton createButton = new JButton("방 만들기");
     private final JButton joinButton = new JButton("방 참가하기");
@@ -39,6 +40,7 @@ public class GameClient extends JFrame {
     private final CardLayout topLayout = new CardLayout();
     private final JPanel topCards = new JPanel(topLayout);
     private final JLabel roomLabel = new JLabel("방 코드 확인 중");
+
     private Socket socket;
     private DataOutputStream out;
     private int myId;
@@ -56,6 +58,7 @@ public class GameClient extends JFrame {
         setTitle("공강파티 클라이언트");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLayout(new BorderLayout());
+
         JPanel entrance = new JPanel(new FlowLayout());
         entrance.add(new JLabel("서버"));
         entrance.add(hostField);
@@ -67,6 +70,7 @@ public class GameClient extends JFrame {
         entrance.add(nameField);
         entrance.add(createButton);
         entrance.add(joinButton);
+
         JPanel lobby = new JPanel(new FlowLayout());
         lobby.add(roomLabel);
         lobby.add(new JLabel("캐릭터"));
@@ -74,6 +78,7 @@ public class GameClient extends JFrame {
         lobby.add(readyButton);
         lobby.add(leaveButton);
         lobby.add(rollButton);
+
         topCards.add(entrance, "entrance");
         topCards.add(lobby, "lobby");
         add(topCards, BorderLayout.NORTH);
@@ -89,6 +94,7 @@ public class GameClient extends JFrame {
         rollButton.setVisible(false);
         rollButton.setEnabled(false);
         chatButton.setEnabled(false);
+
         createButton.addActionListener(e -> connect(true));
         joinButton.addActionListener(e -> connect(false));
         characterBox.setRenderer((list, value, index, selected, focused) -> {
@@ -101,6 +107,7 @@ public class GameClient extends JFrame {
             }
             return label;
         });
+
         characterBox.addActionListener(e -> {
             if (suppressCharacterEvents) return;
             int choice = characterBox.getSelectedIndex();
@@ -122,6 +129,7 @@ public class GameClient extends JFrame {
         });
         chatField.addActionListener(e -> sendChat());
         chatButton.addActionListener(e -> sendChat());
+
         pack();
         setLocationRelativeTo(null);
     }
@@ -130,6 +138,7 @@ public class GameClient extends JFrame {
         String host = hostField.getText().trim();
         String roomCode = roomCodeField.getText().trim();
         String name = nameField.getText().trim();
+
         int port;
         try {
             port = Integer.parseInt(portField.getText().trim());
@@ -138,10 +147,12 @@ public class GameClient extends JFrame {
             JOptionPane.showMessageDialog(this, "포트는 1~65535 사이의 숫자로 입력하세요.");
             return;
         }
-        if (host.isEmpty() || (!createRoom && !roomCode.matches("\\d{6}")) || name.isEmpty() || name.matches(".*\\s.*")) {
-            JOptionPane.showMessageDialog(this, "서버 주소와 공백 없는 이름을 입력하세요. 방 참가에는 6자리 코드도 필요합니다.");
+
+        if (host.isEmpty() || (!createRoom && !roomCode.matches("[1-9]\\d{2}")) || name.isEmpty() || name.matches(".*\\s.*")) {
+            JOptionPane.showMessageDialog(this, "서버 주소와 공백 없는 이름을 입력하세요. 방 참가에는 3자리 코드도 필요합니다.");
             return;
         }
+
         createButton.setEnabled(false);
         joinButton.setEnabled(false);
         leavingRoom = false;
@@ -154,11 +165,13 @@ public class GameClient extends JFrame {
              DataOutputStream writer = new DataOutputStream(connection.getOutputStream())) {
             writer.writeUTF(createRoom ? "CREATE_ROOM" : "JOINROOM " + roomCode);
             writer.flush();
+
             String welcome = in.readUTF();
             if (!welcome.startsWith("WELCOME ")) {
                 SwingUtilities.invokeLater(() -> showMessage(welcome));
                 return;
             }
+
             SwingUtilities.invokeLater(() -> {
                 socket = connection;
                 out = writer;
@@ -172,8 +185,10 @@ public class GameClient extends JFrame {
                 topLayout.show(topCards, "lobby");
                 showMessage(welcome);
             });
+
             writer.writeUTF("NAME " + name);
             writer.flush();
+
             while (true) {
                 String message = in.readUTF();
                 SwingUtilities.invokeLater(() -> showMessage(message));
@@ -188,12 +203,14 @@ public class GameClient extends JFrame {
                 out = null;
                 myId = 0;
                 topLayout.show(topCards, "entrance");
+
                 lastCharacterChoice = 0;
                 confirmedCharacter = 0;
                 chosenCharacters.clear();
                 suppressCharacterEvents = true;
                 characterBox.setSelectedIndex(0);
                 suppressCharacterEvents = false;
+
                 createButton.setEnabled(true);
                 joinButton.setEnabled(true);
                 leaveButton.setEnabled(true);
@@ -205,6 +222,7 @@ public class GameClient extends JFrame {
                 roomCodeField.setEnabled(true);
                 nameField.setEnabled(true);
                 characterBox.setEnabled(true);
+
                 messages.append(leavingRoom ? "방에서 나왔습니다.\n" : "서버 연결 종료\n");
                 leavingRoom = false;
             });
@@ -215,6 +233,7 @@ public class GameClient extends JFrame {
         if (socket == null) return;
         leavingRoom = true;
         leaveButton.setEnabled(false);
+
         try {
             socket.close();
         } catch (IOException e) {
@@ -224,7 +243,17 @@ public class GameClient extends JFrame {
 
     private void showMessage(String message) {
         messages.append(message + "\n");
+
+        updateLobby(message);
+        updateGame(message);
+
+        messages.setCaretPosition(messages.getDocument().getLength());
+    }
+
+    // 서버가 확정한 참가자 정보를 화면에 반영한다.
+    private void updateLobby(String message) {
         if (message.startsWith("WELCOME ")) myId = Integer.parseInt(message.substring(8));
+
         if (message.startsWith("CHAR ")) {
             String[] parts = message.split(" ");
             if (parts.length == 3) {
@@ -235,18 +264,22 @@ public class GameClient extends JFrame {
                 characterBox.repaint();
             }
         }
+
         if (message.startsWith("LEAVE ")) {
             chosenCharacters.remove(Integer.parseInt(message.substring(6)));
             characterBox.repaint();
         }
+
         if (message.startsWith("ROOM ")) {
             roomCodeField.setText(message.substring(5));
             roomLabel.setText("방 코드: " + message.substring(5));
             JOptionPane.showMessageDialog(this, "방 코드: " + message.substring(5) + "\n다른 참가자에게 알려주세요.");
         }
+
         if (message.startsWith("CHAR " + myId + " ")) readyButton.setEnabled(true);
         if (message.equals("READY " + myId)) readyButton.setEnabled(false);
         if (message.equals("UNREADY " + myId)) readyButton.setEnabled(characterBox.getSelectedIndex() > 0);
+
         if (message.equals("ERROR INVALID_CHARACTER")) {
             suppressCharacterEvents = true;
             characterBox.setSelectedIndex(confirmedCharacter);
@@ -255,26 +288,32 @@ public class GameClient extends JFrame {
             readyButton.setEnabled(confirmedCharacter > 0);
             JOptionPane.showMessageDialog(this, "이미 선택한 캐릭터입니다. 다른 캐릭터를 고르세요.");
         }
+    }
+
+    // 턴 안내와 게임 종료 메시지에 따라 조작 가능 여부를 바꾼다.
+    private void updateGame(String message) {
         if (message.startsWith("TURN ")) {
             String[] parts = message.split(" ");
             rollButton.setEnabled(Integer.parseInt(parts[2]) == myId);
         }
+
         if (message.startsWith("START ")) {
             readyButton.setEnabled(false);
             rollButton.setVisible(true);
             characterBox.setEnabled(false);
         }
+
         if (message.equals("END") || message.startsWith("STOP ")) {
             rollButton.setEnabled(false);
             rollButton.setVisible(false);
             readyButton.setEnabled(characterBox.getSelectedIndex() > 0);
             characterBox.setEnabled(true);
         }
-        messages.setCaretPosition(messages.getDocument().getLength());
     }
 
     private boolean takenByOther(int character) {
         if (character == 0) return false;
+
         for (Map.Entry<Integer, Integer> entry : chosenCharacters.entrySet()) {
             if (entry.getKey() != myId && entry.getValue() == character) return true;
         }
@@ -283,6 +322,7 @@ public class GameClient extends JFrame {
 
     private void sendChat() {
         String chat = chatField.getText().trim();
+
         if (!chat.isEmpty()) {
             send("CHAT " + chat);
             chatField.setText("");

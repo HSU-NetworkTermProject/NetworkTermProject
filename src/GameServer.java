@@ -1,3 +1,5 @@
+import java.awt.BorderLayout;
+import java.awt.GraphicsEnvironment;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
@@ -6,8 +8,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.security.SecureRandom;
 import java.util.Vector;
-import java.awt.BorderLayout;
-import java.awt.GraphicsEnvironment;
+
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JPanel;
@@ -19,10 +20,12 @@ import javax.swing.SwingUtilities;
 public class GameServer {
     private static final int PORT = 5000;
     private static final int MAX_PLAYERS = 4;
+
     private String roomCode;
     // 교재의 UserVec처럼 현재 접속한 클라이언트 서비스 스레드를 보관한다.
     private final Vector<Player> players = new Vector<>();
     private final SecureRandom random = new SecureRandom();
+
     private JTextArea logArea;
     private boolean started;
     private int turn;
@@ -41,11 +44,13 @@ public class GameServer {
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         logArea = new JTextArea(18, 48);
         logArea.setEditable(false);
+
         JTextField portField = new JTextField(Integer.toString(PORT), 7);
         JButton startButton = new JButton("서버 시작");
         JPanel controls = new JPanel();
         controls.add(portField);
         controls.add(startButton);
+
         startButton.addActionListener(event -> {
             try {
                 int port = Integer.parseInt(portField.getText().trim());
@@ -59,6 +64,7 @@ public class GameServer {
                 log("서버 시작 실패: " + e.getMessage());
             }
         });
+
         frame.add(new JScrollPane(logArea), BorderLayout.CENTER);
         frame.add(controls, BorderLayout.SOUTH);
         frame.pack();
@@ -104,6 +110,7 @@ public class GameServer {
                         log("클라이언트 스트림 생성 오류: " + e.getMessage());
                         continue;
                     }
+
                     player.start();
                 }
             } catch (IOException e) {
@@ -118,6 +125,7 @@ public class GameServer {
             for (Player player : players) {
                 if (player.id == id) occupied = true;
             }
+
             if (!occupied) return id;
         }
         throw new IllegalStateException("방이 가득 찼습니다");
@@ -128,40 +136,16 @@ public class GameServer {
             player.send("ERROR TOO_LONG");
             return;
         }
+
         String[] parts = line.split(" ", 2);
         String command = parts[0];
         String value = parts.length == 2 ? parts[1].trim() : "";
+
         if (player.id == 0) {
-            if (command.equals("CREATE_ROOM")) {
-                if (roomCode != null) {
-                    player.send("ERROR ROOM_EXISTS");
-                    return;
-                }
-                roomCode = String.format("%06d", random.nextInt(1_000_000));
-                log("방 생성, 입장 코드: " + roomCode);
-            } else if (!command.equals("JOINROOM") || roomCode == null || !roomCode.equals(value)) {
-                player.send("ERROR INVALID_ROOM");
-                return;
-            }
-            if (players.size() == MAX_PLAYERS || started) {
-                player.send("ERROR ROOM_FULL");
-                return;
-            }
-            player.id = nextId();
-            players.add(player);
-            player.send("WELCOME " + player.id);
-            if (command.equals("CREATE_ROOM")) player.send("ROOM " + roomCode);
-            for (Player other : players) {
-                if (other == player) continue;
-                player.send("JOIN " + other.id);
-                if (other.name != null) player.send("NAME " + other.id + " " + other.name);
-                if (other.character != 0) player.send("CHAR " + other.id + " " + other.character);
-                if (other.ready) player.send("READY " + other.id);
-            }
-            broadcast("JOIN " + player.id);
-            log("플레이어 " + player.id + " 방 입장");
+            joinRoom(player, command, value);
             return;
         }
+
         switch (command) {
             case "NAME":
                 if (started || value.isEmpty() || value.contains(" ")) player.send("ERROR INVALID_NAME");
@@ -189,41 +173,97 @@ public class GameServer {
                 }
                 break;
             case "READY":
-                if (started || player.name == null || player.character == 0) player.send("ERROR NOT_CONFIGURED");
-                else {
-                    player.ready = true;
-                    broadcast("READY " + player.id);
-                    if (players.size() == MAX_PLAYERS && players.stream().allMatch(p -> p.ready)) {
-                        started = true;
-                        round = 1;
-                        turn = 0;
-                        broadcast("START 1");
-                        broadcast("TURN " + round + " " + players.get(turn).id);
-                    }
-                }
+                ready(player);
                 break;
             case "CHAT":
                 if (value.isEmpty()) player.send("ERROR EMPTY_CHAT");
                 else broadcast("CHAT " + player.id + " " + value);
                 break;
             case "ROLL":
-                if (!started || players.get(turn) != player) player.send("ERROR NOT_YOUR_TURN");
-                else {
-                    broadcast("ROLL " + player.id + " " + (random.nextInt(6) + 1));
-                    turn++;
-                    if (turn == MAX_PLAYERS) {
-                        turn = 0;
-                        round++;
-                    }
-                    if (round > 10) {
-                        started = false;
-                        for (Player remaining : players) remaining.ready = false;
-                        broadcast("END");
-                    } else broadcast("TURN " + round + " " + players.get(turn).id);
-                }
+                roll(player);
                 break;
             default:
                 player.send("ERROR UNKNOWN_COMMAND");
+        }
+    }
+
+    private void joinRoom(Player player, String command, String code) {
+        boolean creating = command.equals("CREATE_ROOM");
+        if (creating && roomCode != null) {
+            player.send("ERROR ROOM_EXISTS");
+            return;
+        }
+        if (!creating && (!command.equals("JOINROOM") || roomCode == null || !roomCode.equals(code))) {
+            player.send("ERROR INVALID_ROOM");
+            return;
+        }
+        if (players.size() == MAX_PLAYERS || started) {
+            player.send("ERROR ROOM_FULL");
+            return;
+        }
+
+        // 입장이 가능한지 확인한 뒤 방 코드를 발급한다.
+        if (creating) {
+            roomCode = Integer.toString(100 + random.nextInt(900));
+            log("방 생성, 입장 코드: " + roomCode);
+        }
+
+        player.id = nextId();
+        players.add(player);
+        player.send("WELCOME " + player.id);
+        if (creating) player.send("ROOM " + roomCode);
+
+        // 새 참가자에게 기존 참가자의 선택과 준비 상태를 먼저 알려준다.
+        for (Player other : players) {
+            if (other == player) continue;
+            player.send("JOIN " + other.id);
+            if (other.name != null) player.send("NAME " + other.id + " " + other.name);
+            if (other.character != 0) player.send("CHAR " + other.id + " " + other.character);
+            if (other.ready) player.send("READY " + other.id);
+        }
+
+        broadcast("JOIN " + player.id);
+        log("플레이어 " + player.id + " 방 입장");
+    }
+
+    private void ready(Player player) {
+        if (started || player.name == null || player.character == 0) {
+            player.send("ERROR NOT_CONFIGURED");
+            return;
+        }
+
+        player.ready = true;
+        broadcast("READY " + player.id);
+
+        if (players.size() == MAX_PLAYERS && players.stream().allMatch(p -> p.ready)) {
+            started = true;
+            round = 1;
+            turn = 0;
+            broadcast("START 1");
+            broadcast("TURN " + round + " " + players.get(turn).id);
+        }
+    }
+
+    private void roll(Player player) {
+        if (!started || players.get(turn) != player) {
+            player.send("ERROR NOT_YOUR_TURN");
+            return;
+        }
+
+        broadcast("ROLL " + player.id + " " + (random.nextInt(6) + 1));
+        turn++;
+
+        if (turn == MAX_PLAYERS) {
+            turn = 0;
+            round++;
+        }
+
+        if (round > 10) {
+            started = false;
+            for (Player remaining : players) remaining.ready = false;
+            broadcast("END");
+        } else {
+            broadcast("TURN " + round + " " + players.get(turn).id);
         }
     }
 
@@ -264,11 +304,13 @@ public class GameServer {
                 synchronized (GameServer.this) {
                     if (id != 0 && players.remove(this)) {
                         broadcast("LEAVE " + id);
+
                         if (started) {
                             started = false;
                             for (Player remaining : players) remaining.ready = false;
                             broadcast("STOP PLAYER_LEFT");
                         }
+
                         if (players.isEmpty()) {
                             roomCode = null;
                             log("방 종료: 모든 플레이어가 퇴장했습니다.");
