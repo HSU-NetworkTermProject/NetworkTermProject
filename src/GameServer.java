@@ -19,6 +19,7 @@ import javax.swing.SwingUtilities;
 public class GameServer {
     private static final int PORT = 5000;
     private static final int MAX_PLAYERS = 4;
+    private String roomCode;
     // 교재의 UserVec처럼 현재 접속한 클라이언트 서비스 스레드를 보관한다.
     private final Vector<Player> players = new Vector<>();
     private final SecureRandom random = new SecureRandom();
@@ -96,30 +97,12 @@ public class GameServer {
                 while (true) {
                     Socket socket = listeningSocket.accept();
                     Player player;
-                    synchronized (GameServer.this) {
-                        if (players.size() == MAX_PLAYERS || started) {
-                            try (Socket rejected = socket) {
-                                new DataOutputStream(rejected.getOutputStream()).writeUTF("ERROR ROOM_FULL");
-                            }
-                            continue;
-                        }
-                        try {
-                            player = new Player(socket, nextId());
-                        } catch (IOException e) {
-                            socket.close();
-                            log("클라이언트 스트림 생성 오류: " + e.getMessage());
-                            continue;
-                        }
-                        players.add(player);
-                        player.send("WELCOME " + player.id);
-                        for (Player other : players) {
-                            if (other == player) continue;
-                            player.send("JOIN " + other.id);
-                            if (other.name != null) player.send("NAME " + other.id + " " + other.name);
-                            if (other.character != 0) player.send("CHAR " + other.id + " " + other.character);
-                            if (other.ready) player.send("READY " + other.id);
-                        }
-                        broadcast("JOIN " + player.id);
+                    try {
+                        player = new Player(socket);
+                    } catch (IOException e) {
+                        socket.close();
+                        log("클라이언트 스트림 생성 오류: " + e.getMessage());
+                        continue;
                     }
                     player.start();
                 }
@@ -148,6 +131,37 @@ public class GameServer {
         String[] parts = line.split(" ", 2);
         String command = parts[0];
         String value = parts.length == 2 ? parts[1].trim() : "";
+        if (player.id == 0) {
+            if (command.equals("CREATE_ROOM")) {
+                if (roomCode != null) {
+                    player.send("ERROR ROOM_EXISTS");
+                    return;
+                }
+                roomCode = String.format("%06d", random.nextInt(1_000_000));
+                log("방 생성, 입장 코드: " + roomCode);
+            } else if (!command.equals("JOINROOM") || roomCode == null || !roomCode.equals(value)) {
+                player.send("ERROR INVALID_ROOM");
+                return;
+            }
+            if (players.size() == MAX_PLAYERS || started) {
+                player.send("ERROR ROOM_FULL");
+                return;
+            }
+            player.id = nextId();
+            players.add(player);
+            player.send("WELCOME " + player.id);
+            if (command.equals("CREATE_ROOM")) player.send("ROOM " + roomCode);
+            for (Player other : players) {
+                if (other == player) continue;
+                player.send("JOIN " + other.id);
+                if (other.name != null) player.send("NAME " + other.id + " " + other.name);
+                if (other.character != 0) player.send("CHAR " + other.id + " " + other.character);
+                if (other.ready) player.send("READY " + other.id);
+            }
+            broadcast("JOIN " + player.id);
+            log("플레이어 " + player.id + " 방 입장");
+            return;
+        }
         switch (command) {
             case "NAME":
                 if (started || value.isEmpty() || value.contains(" ")) player.send("ERROR INVALID_NAME");
@@ -221,15 +235,14 @@ public class GameServer {
     private class Player extends Thread {
         final Socket socket;
         final DataOutputStream out;
-        final int id;
+        int id;
         String name;
         int character;
         boolean ready;
 
-        Player(Socket socket, int id) throws IOException {
-            super("player-" + id);
+        Player(Socket socket) throws IOException {
+            super("client-service");
             this.socket = socket;
-            this.id = id;
             this.out = new DataOutputStream(socket.getOutputStream());
         }
 
@@ -240,7 +253,6 @@ public class GameServer {
                 while (true) {
                     String line = in.readUTF();
                     synchronized (GameServer.this) {
-                        if (!players.contains(this)) break;
                         handle(this, line);
                     }
                 }
@@ -250,12 +262,16 @@ public class GameServer {
                 log("플레이어 " + id + " 연결 오류: " + e.getMessage());
             } finally {
                 synchronized (GameServer.this) {
-                    if (players.remove(this)) {
+                    if (id != 0 && players.remove(this)) {
                         broadcast("LEAVE " + id);
                         if (started) {
                             started = false;
                             for (Player remaining : players) remaining.ready = false;
                             broadcast("STOP PLAYER_LEFT");
+                        }
+                        if (players.isEmpty()) {
+                            roomCode = null;
+                            log("방 종료: 모든 플레이어가 퇴장했습니다.");
                         }
                     }
                 }
