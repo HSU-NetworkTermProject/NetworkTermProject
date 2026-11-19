@@ -1,11 +1,9 @@
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
-import java.io.BufferedReader;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.PrintWriter;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JFrame;
@@ -19,6 +17,7 @@ import javax.swing.SwingUtilities;
 
 public class GameClient extends JFrame {
     private final JTextField hostField = new JTextField("localhost", 12);
+    private final JTextField portField = new JTextField("5000", 5);
     private final JTextField nameField = new JTextField(10);
     private final JComboBox<Integer> characterBox = new JComboBox<>(new Integer[] {1, 2, 3, 4});
     private final JButton connectButton = new JButton("접속");
@@ -28,7 +27,7 @@ public class GameClient extends JFrame {
     private final JTextField chatField = new JTextField(32);
     private final JButton chatButton = new JButton("보내기");
     private Socket socket;
-    private PrintWriter out;
+    private DataOutputStream out;
     private int myId;
 
     public static void main(String[] args) {
@@ -42,6 +41,8 @@ public class GameClient extends JFrame {
         JPanel top = new JPanel(new FlowLayout());
         top.add(new JLabel("서버"));
         top.add(hostField);
+        top.add(new JLabel("포트"));
+        top.add(portField);
         top.add(new JLabel("이름"));
         top.add(nameField);
         top.add(new JLabel("캐릭터"));
@@ -76,33 +77,42 @@ public class GameClient extends JFrame {
     private void connect() {
         String host = hostField.getText().trim();
         String name = nameField.getText().trim();
+        int port;
+        try {
+            port = Integer.parseInt(portField.getText().trim());
+            if (port < 1 || port > 65535) throw new NumberFormatException();
+        } catch (NumberFormatException e) {
+            JOptionPane.showMessageDialog(this, "포트는 1~65535 사이의 숫자로 입력하세요.");
+            return;
+        }
         if (host.isEmpty() || name.isEmpty() || name.matches(".*\\s.*")) {
             JOptionPane.showMessageDialog(this, "서버 주소와 공백 없는 이름을 입력하세요.");
             return;
         }
         int character = (Integer) characterBox.getSelectedItem();
         connectButton.setEnabled(false);
-        new Thread(() -> receive(host, name, character), "server-reader").start();
+        new Thread(() -> receive(host, port, name, character), "server-reader").start();
     }
 
-    private void receive(String host, String name, int character) {
-        try (Socket connection = new Socket(host, 5000);
-             BufferedReader in = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8));
-             PrintWriter writer = new PrintWriter(connection.getOutputStream(), true, StandardCharsets.UTF_8)) {
+    private void receive(String host, int port, String name, int character) {
+        try (Socket connection = new Socket(host, port);
+             DataInputStream in = new DataInputStream(connection.getInputStream());
+             DataOutputStream writer = new DataOutputStream(connection.getOutputStream())) {
             SwingUtilities.invokeLater(() -> {
                 socket = connection;
                 out = writer;
                 readyButton.setEnabled(true);
                 chatButton.setEnabled(true);
                 hostField.setEnabled(false);
+                portField.setEnabled(false);
                 nameField.setEnabled(false);
                 characterBox.setEnabled(false);
             });
-            writer.println("NAME " + name);
-            writer.println("CHAR " + character);
-            String line;
-            while ((line = in.readLine()) != null) {
-                String message = line;
+            writer.writeUTF("NAME " + name);
+            writer.writeUTF("CHAR " + character);
+            writer.flush();
+            while (true) {
+                String message = in.readUTF();
                 SwingUtilities.invokeLater(() -> showMessage(message));
             }
         } catch (IOException e) {
@@ -117,6 +127,7 @@ public class GameClient extends JFrame {
                 rollButton.setEnabled(false);
                 chatButton.setEnabled(false);
                 hostField.setEnabled(true);
+                portField.setEnabled(true);
                 nameField.setEnabled(true);
                 characterBox.setEnabled(true);
                 messages.append("서버 연결 종료\n");
@@ -148,6 +159,13 @@ public class GameClient extends JFrame {
     }
 
     private void send(String message) {
-        if (out != null && socket != null && !socket.isClosed()) out.println(message);
+        if (out != null && socket != null && !socket.isClosed()) {
+            try {
+                out.writeUTF(message);
+                out.flush();
+            } catch (IOException e) {
+                messages.append("전송 오류: " + e.getMessage() + "\n");
+            }
+        }
     }
 }

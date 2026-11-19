@@ -1,52 +1,130 @@
-import java.io.BufferedReader;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Vector;
+import java.awt.BorderLayout;
+import java.awt.GraphicsEnvironment;
+import javax.swing.JButton;
+import javax.swing.JFrame;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 
 public class GameServer {
     private static final int PORT = 5000;
     private static final int MAX_PLAYERS = 4;
-    private final List<Player> players = new ArrayList<>();
+    // 교재의 UserVec처럼 현재 접속한 클라이언트 서비스 스레드를 보관한다.
+    private final Vector<Player> players = new Vector<>();
     private final SecureRandom random = new SecureRandom();
+    private JTextArea logArea;
     private boolean started;
     private int turn;
     private int round;
 
     public static void main(String[] args) throws IOException {
-        new GameServer().run();
+        if (GraphicsEnvironment.isHeadless() || (args.length > 0 && "--console".equals(args[0]))) {
+            new GameServer().run(PORT);
+        } else {
+            SwingUtilities.invokeLater(() -> new GameServer().showGui());
+        }
     }
 
-    private void run() throws IOException {
-        try (ServerSocket server = new ServerSocket(PORT)) {
-            System.out.println("공강파티 서버 대기 중: " + PORT);
-            while (true) {
-                Socket socket = server.accept();
-                Player player;
-                synchronized (this) {
-                    if (players.size() == MAX_PLAYERS || started) {
-                        new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8).println("ERROR ROOM_FULL");
-                        socket.close();
-                        continue;
+    private void showGui() {
+        JFrame frame = new JFrame("공강파티 서버");
+        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        logArea = new JTextArea(18, 48);
+        logArea.setEditable(false);
+        JTextField portField = new JTextField(Integer.toString(PORT), 7);
+        JButton startButton = new JButton("서버 시작");
+        JPanel controls = new JPanel();
+        controls.add(portField);
+        controls.add(startButton);
+        startButton.addActionListener(event -> {
+            try {
+                int port = Integer.parseInt(portField.getText().trim());
+                if (port < 1 || port > 65535) throw new NumberFormatException();
+                run(port);
+                portField.setEnabled(false);
+                startButton.setEnabled(false);
+            } catch (NumberFormatException e) {
+                log("포트는 1~65535 사이의 숫자로 입력하세요.");
+            } catch (IOException e) {
+                log("서버 시작 실패: " + e.getMessage());
+            }
+        });
+        frame.add(new JScrollPane(logArea), BorderLayout.CENTER);
+        frame.add(controls, BorderLayout.SOUTH);
+        frame.pack();
+        frame.setLocationRelativeTo(null);
+        frame.setVisible(true);
+    }
+
+    private void run(int port) throws IOException {
+        ServerSocket server = new ServerSocket(port);
+        log("서버 대기 중: " + port);
+        new AcceptServer(server).start();
+    }
+
+    private void log(String message) {
+        System.out.println(message);
+        if (logArea != null) {
+            SwingUtilities.invokeLater(() -> {
+                logArea.append(message + "\n");
+                logArea.setCaretPosition(logArea.getDocument().getLength());
+            });
+        }
+    }
+
+    // 접속 수락은 별도 스레드에서 계속 수행하고, 접속마다 서비스 스레드를 만든다.
+    private class AcceptServer extends Thread {
+        private final ServerSocket server;
+
+        AcceptServer(ServerSocket server) {
+            super("accept-server");
+            this.server = server;
+        }
+
+        @Override
+        public void run() {
+            try (ServerSocket listeningSocket = server) {
+                while (true) {
+                    Socket socket = listeningSocket.accept();
+                    Player player;
+                    synchronized (GameServer.this) {
+                        if (players.size() == MAX_PLAYERS || started) {
+                            try (Socket rejected = socket) {
+                                new DataOutputStream(rejected.getOutputStream()).writeUTF("ERROR ROOM_FULL");
+                            }
+                            continue;
+                        }
+                        try {
+                            player = new Player(socket, nextId());
+                        } catch (IOException e) {
+                            socket.close();
+                            log("클라이언트 스트림 생성 오류: " + e.getMessage());
+                            continue;
+                        }
+                        players.add(player);
+                        player.send("WELCOME " + player.id);
+                        for (Player other : players) {
+                            if (other == player) continue;
+                            player.send("JOIN " + other.id);
+                            if (other.name != null) player.send("NAME " + other.id + " " + other.name);
+                            if (other.character != 0) player.send("CHAR " + other.id + " " + other.character);
+                            if (other.ready) player.send("READY " + other.id);
+                        }
+                        broadcast("JOIN " + player.id);
                     }
-                    player = new Player(socket, nextId());
-                    players.add(player);
-                    player.send("WELCOME " + player.id);
-                    for (Player other : players) {
-                        if (other == player) continue;
-                        player.send("JOIN " + other.id);
-                        if (other.name != null) player.send("NAME " + other.id + " " + other.name);
-                        if (other.character != 0) player.send("CHAR " + other.id + " " + other.character);
-                        if (other.ready) player.send("READY " + other.id);
-                    }
-                    broadcast("JOIN " + player.id);
+                    player.start();
                 }
-                new Thread(() -> serve(player), "player-" + player.id).start();
+            } catch (IOException e) {
+                log("서버 접속 수락 오류: " + e.getMessage());
             }
         }
     }
@@ -60,31 +138,6 @@ public class GameServer {
             if (!occupied) return id;
         }
         throw new IllegalStateException("방이 가득 찼습니다");
-    }
-
-    private void serve(Player player) {
-        try (Socket socket = player.socket;
-             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = in.readLine()) != null) {
-                synchronized (this) {
-                    if (!players.contains(player)) break;
-                    handle(player, line);
-                }
-            }
-        } catch (IOException e) {
-            System.err.println("플레이어 " + player.id + " 연결 종료: " + e.getMessage());
-        } finally {
-            synchronized (this) {
-                players.remove(player);
-                broadcast("LEAVE " + player.id);
-                if (started) {
-                    started = false;
-                    for (Player remaining : players) remaining.ready = false;
-                    broadcast("STOP PLAYER_LEFT");
-                }
-            }
-        }
     }
 
     private void handle(Player player, String line) {
@@ -162,25 +215,60 @@ public class GameServer {
 
     private void broadcast(String message) {
         for (Player player : players) player.send(message);
-        System.out.println(message);
+        log(message);
     }
 
-    private static class Player {
+    private class Player extends Thread {
         final Socket socket;
-        final PrintWriter out;
+        final DataOutputStream out;
         final int id;
         String name;
         int character;
         boolean ready;
 
         Player(Socket socket, int id) throws IOException {
+            super("player-" + id);
             this.socket = socket;
             this.id = id;
-            this.out = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.UTF_8);
+            this.out = new DataOutputStream(socket.getOutputStream());
+        }
+
+        @Override
+        public void run() {
+            try (Socket connection = socket;
+                 DataInputStream in = new DataInputStream(connection.getInputStream())) {
+                while (true) {
+                    String line = in.readUTF();
+                    synchronized (GameServer.this) {
+                        if (!players.contains(this)) break;
+                        handle(this, line);
+                    }
+                }
+            } catch (EOFException e) {
+                log("플레이어 " + id + " 연결 종료");
+            } catch (IOException e) {
+                log("플레이어 " + id + " 연결 오류: " + e.getMessage());
+            } finally {
+                synchronized (GameServer.this) {
+                    if (players.remove(this)) {
+                        broadcast("LEAVE " + id);
+                        if (started) {
+                            started = false;
+                            for (Player remaining : players) remaining.ready = false;
+                            broadcast("STOP PLAYER_LEFT");
+                        }
+                    }
+                }
+            }
         }
 
         void send(String message) {
-            out.println(message);
+            try {
+                out.writeUTF(message);
+                out.flush();
+            } catch (IOException e) {
+                log("플레이어 " + id + " 전송 실패: " + e.getMessage());
+            }
         }
     }
 }
