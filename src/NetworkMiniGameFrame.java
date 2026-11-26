@@ -1,0 +1,486 @@
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Graphics;
+import java.awt.GridLayout;
+import java.awt.Font;
+import java.awt.event.ActionEvent;
+import java.util.Random;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.function.Consumer;
+import java.util.function.IntFunction;
+import javax.swing.AbstractAction;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.KeyStroke;
+import javax.swing.SwingConstants;
+import javax.swing.Timer;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.Clip;
+
+/** One local attempt per client; the server gathers all four results. */
+public class NetworkMiniGameFrame extends JFrame {
+    private final JLabel title = new JLabel("", SwingConstants.CENTER);
+    private final JLabel status = new JLabel("", SwingConstants.CENTER);
+    private final JPanel buttons = new JPanel();
+    private final Consumer<String> send;
+    private final IntFunction<String> playerName;
+    private final int myId;
+    private final int gameId;
+    private Timer timer;
+    private long goTime;
+    private int clicks;
+    private boolean submitted;
+    private final Random random = new Random();
+    private int[] keyAnswers;
+    private final boolean[] roomsOpened = new boolean[3];
+    private final boolean[] keysUsed = new boolean[6];
+    private final boolean[][] failedKeys = new boolean[3][6];
+    private int selectedRoom = -1;
+    private int selectedKey = -1;
+    private int keyAttempts;
+    private long rhythmStart;
+    private static final CampusRhythmGame.Note[] RHYTHM_CHART = CampusRhythmGame.makeChart();
+    private final boolean[] notesJudged = new boolean[RHYTHM_CHART.length];
+    private int rhythmPerfect;
+    private int rhythmGood;
+    private RhythmBoard rhythmBoard;
+    private Clip rhythmAudio;
+    private boolean audioStarted;
+    private final Map<Integer, Integer> bookCounts = new HashMap<>();
+    private int rpsFirst;
+    private int rpsSecond;
+    private JLabel rpsLeft;
+    private JLabel rpsRight;
+    private final JLabel scoreboard = new JLabel("", SwingConstants.CENTER);
+
+    public NetworkMiniGameFrame(int round, int gameId, int myId,
+            Consumer<String> send, IntFunction<String> playerName) {
+        super("라운드 " + round + " 미니게임");
+        this.gameId = gameId;
+        this.myId = myId;
+        this.send = send;
+        this.playerName = playerName;
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        setLayout(new BorderLayout(8, 8));
+        add(title, BorderLayout.NORTH);
+        add(status, BorderLayout.CENTER);
+        add(buttons, BorderLayout.SOUTH);
+        add(scoreboard, BorderLayout.WEST);
+        setSize(520, 250);
+        setLocationRelativeTo(null);
+        if (gameId == 1) reaction();
+        else if (gameId == 2) rockPaperScissors();
+        else if (gameId == 3) bookFlip();
+        else if (gameId == 4) classroomKeys();
+        else rhythm();
+    }
+
+    private void button(String label, Runnable action) {
+        JButton button = new JButton(label);
+        button.addActionListener(event -> action.run());
+        buttons.add(button);
+        buttons.revalidate();
+        buttons.repaint();
+    }
+
+    private void clearButtons() {
+        buttons.removeAll();
+        buttons.revalidate();
+        buttons.repaint();
+    }
+
+    private void reaction() {
+        title.setText("수강 신청 순발력");
+        status.setText("네 명이 준비하면 같은 GO 신호가 표시됩니다.");
+        readyButton();
+    }
+
+    private void rockPaperScissors() {
+        title.setText("강의실 가위바위보");
+        status.setText("대진을 기다리는 중...");
+        setSize(760, 320);
+        remove(status);
+        JPanel arena = new JPanel(new GridLayout(1, 3, 12, 0));
+        rpsLeft = new JLabel("👊", SwingConstants.CENTER);
+        rpsRight = new JLabel("👊", SwingConstants.CENTER);
+        rpsLeft.setFont(rpsLeft.getFont().deriveFont(Font.BOLD, 64f));
+        rpsRight.setFont(rpsRight.getFont().deriveFont(Font.BOLD, 64f));
+        arena.add(rpsLeft);
+        arena.add(status);
+        arena.add(rpsRight);
+        add(arena, BorderLayout.CENTER);
+    }
+
+    private void bookFlip() {
+        title.setText("전공책 빨리 넘기기");
+        status.setText("네 명이 준비하면 10초 동안 동시에 책을 넘깁니다.");
+        for (int id = 1; id <= 4; id++) bookCounts.put(id, 0);
+        bookCount(myId, 0);
+        readyButton();
+    }
+
+    private void classroomKeys() {
+        setSize(740, 350);
+        title.setText("강의실 열쇠 찾기");
+        keyAnswers = ClassroomKeyGame.generateAnswers(random);
+        status.setText("각자 다른 퍼즐을 풉니다. 준비를 누르면 함께 시작합니다.");
+        readyButton();
+    }
+
+    private void drawKeys() {
+        if (submitted) return;
+        clearButtons();
+        buttons.setLayout(new GridLayout(3, 1, 6, 6));
+        int openedCount = 0;
+        for (boolean opened : roomsOpened) if (opened) openedCount++;
+        status.setText("강의실을 열어 보세요. 시도 " + keyAttempts + "회 / 열린 강의실 "
+            + openedCount + "/3");
+        JPanel roomButtons = new JPanel(new GridLayout(1, 3, 6, 0));
+        for (int i = 0; i < 3; i++) {
+            final int room = i;
+            JButton button = new JButton("강의실 " + (char) ('A' + i)
+                + (roomsOpened[i] ? " (열림)" : i == selectedRoom ? " ✓" : ""));
+            button.setEnabled(!roomsOpened[i]);
+            button.addActionListener(event -> {
+                selectedRoom = room;
+                selectedKey = -1;
+                drawKeys();
+            });
+            roomButtons.add(button);
+        }
+        buttons.add(roomButtons);
+        JPanel keyButtons = new JPanel(new GridLayout(1, 6, 6, 0));
+        for (int i = 0; i < 6; i++) {
+            final int key = i;
+            JButton button = new JButton("열쇠 " + (i + 1)
+                + (selectedRoom >= 0 && failedKeys[selectedRoom][i] ? " (실패)" : ""));
+            button.setEnabled(selectedRoom >= 0 && !keysUsed[i]
+                && !failedKeys[selectedRoom][i]);
+            button.addActionListener(event -> {
+                selectedKey = key;
+                drawKeys();
+            });
+            keyButtons.add(button);
+        }
+        buttons.add(keyButtons);
+        JButton attempt = new JButton("열쇠 사용" + (selectedKey < 0 ? "" : " · " + (selectedKey + 1)));
+        attempt.setEnabled(selectedKey >= 0);
+        attempt.addActionListener(event -> tryKey());
+        buttons.add(attempt);
+        buttons.revalidate();
+        buttons.repaint();
+    }
+
+    private void tryKey() {
+        if (selectedRoom < 0 || selectedKey < 0) return;
+        keyAttempts++;
+        if (ClassroomKeyGame.matches(keyAnswers, selectedRoom, selectedKey)) {
+            roomsOpened[selectedRoom] = true;
+            keysUsed[selectedKey] = true;
+            selectedRoom = -1;
+            if (roomsOpened[0] && roomsOpened[1] && roomsOpened[2]) {
+                finish(keyAttempts);
+                return;
+            }
+        } else {
+            failedKeys[selectedRoom][selectedKey] = true;
+        }
+        selectedKey = -1;
+        drawKeys();
+    }
+
+    private void rhythm() {
+        setSize(760, 520);
+        title.setText("캠퍼스 리듬게임 · 내 레인 " + "QWER".charAt(myId - 1));
+        status.setText("같은 채보를 보며 자기 레인의 노트에 Space를 누르세요.");
+        remove(status);
+        JPanel center = new JPanel(new BorderLayout());
+        center.add(status, BorderLayout.NORTH);
+        rhythmBoard = new RhythmBoard();
+        center.add(rhythmBoard, BorderLayout.CENTER);
+        add(center, BorderLayout.CENTER);
+        readyButton();
+        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+            .put(KeyStroke.getKeyStroke("pressed SPACE"), "rhythm-hit");
+        getRootPane().getActionMap().put("rhythm-hit", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent event) {
+                rhythmHit(myId - 1);
+            }
+        });
+    }
+
+    private void rhythmTick() {
+        long elapsed = (System.nanoTime() - rhythmStart) / 1_000_000;
+        if (elapsed < 0) {
+            status.setText("시작까지 " + ((-elapsed + 999) / 1000) + "초");
+            rhythmBoard.repaint();
+            return;
+        }
+        if (rhythmAudio != null && !audioStarted) {
+            audioStarted = true;
+            rhythmAudio.start();
+        }
+        if (elapsed >= 15000) {
+            timer.stop();
+            timer = null;
+            if (rhythmAudio != null) rhythmAudio.stop();
+            finish(rhythmPerfect + rhythmGood);
+            return;
+        }
+        StringBuilder upcoming = new StringBuilder();
+        for (int i = 0; i < RHYTHM_CHART.length; i++) {
+            if (notesJudged[i] || RHYTHM_CHART[i].time() < elapsed - 250
+                    || RHYTHM_CHART[i].time() > elapsed + 700) continue;
+            if (upcoming.length() > 0) upcoming.append("  ");
+            upcoming.append("QWER".charAt(RHYTHM_CHART[i].lane()));
+        }
+        status.setText("남은 시간 " + (15 - elapsed / 1000) + "초 · 노트: "
+            + upcoming + " · PERFECT " + rhythmPerfect + " / GOOD " + rhythmGood);
+        rhythmBoard.repaint();
+    }
+
+    private void rhythmHit(int lane) {
+        if (submitted || timer == null) return;
+        long elapsed = (System.nanoTime() - rhythmStart) / 1_000_000;
+        if (elapsed < 0 || elapsed >= 15000) return;
+        int closest = -1;
+        long distance = 251;
+        for (int i = 0; i < RHYTHM_CHART.length; i++) {
+            long difference = Math.abs(elapsed - RHYTHM_CHART[i].time());
+            if (!notesJudged[i] && RHYTHM_CHART[i].lane() == lane && difference < distance) {
+                closest = i;
+                distance = difference;
+            }
+        }
+        if (closest >= 0) {
+            notesJudged[closest] = true;
+            if (distance <= 80) rhythmPerfect++;
+            else rhythmGood++;
+            rhythmBoard.repaint();
+        }
+    }
+
+    private final class RhythmBoard extends JPanel {
+        RhythmBoard() { setBackground(new Color(28, 34, 49)); }
+
+        @Override protected void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            int width = getWidth();
+            int line = getHeight() - 65;
+            Color[] colors = { new Color(93, 193, 255), new Color(136, 231, 178),
+                new Color(255, 203, 104), new Color(231, 153, 249) };
+            for (int lane = 0; lane < 4; lane++) {
+                int left = lane * width / 4;
+                int right = (lane + 1) * width / 4;
+                if (lane == myId - 1) {
+                    graphics.setColor(new Color(50, 59, 83));
+                    graphics.fillRect(left, 0, right - left, getHeight());
+                }
+                graphics.setColor(colors[lane]);
+                graphics.drawLine(left, line, right - 2, line);
+                graphics.drawString((lane == myId - 1 ? "내 레인 · " : "")
+                    + "QWER".charAt(lane), left + 12, line + 28);
+            }
+            if (rhythmStart == 0) return;
+            double elapsed = (System.nanoTime() - rhythmStart) / 1_000_000.0;
+            for (int i = 0; i < RHYTHM_CHART.length; i++) {
+                CampusRhythmGame.Note note = RHYTHM_CHART[i];
+                double until = note.time() - elapsed;
+                if (notesJudged[i] || until > 1200 || until < -250) continue;
+                int left = note.lane() * width / 4;
+                int y = line - (int) (until * line / 1200);
+                graphics.setColor(colors[note.lane()]);
+                graphics.fillRoundRect(left + 12, y - 8, width / 4 - 24, 16, 8, 8);
+            }
+        }
+    }
+
+    private void prepareRhythmAudio() {
+        try {
+            int rate = 16000;
+            byte[] pcm = new byte[rate * 15];
+            for (int i = 0; i < pcm.length; i++) {
+                double beatTime = (i % 4000) / (double) rate;
+                int beat = i / 4000;
+                double pitch = beat % 4 == 0 ? 880 : beat % 2 == 0 ? 660 : 990;
+                pcm[i] = (byte) (50 * Math.exp(-25 * beatTime)
+                    * Math.sin(2 * Math.PI * pitch * beatTime));
+            }
+            rhythmAudio = AudioSystem.getClip();
+            rhythmAudio.open(new AudioFormat(rate, 8, 1, true, false), pcm, 0, pcm.length);
+        } catch (Exception unavailable) {
+            if (rhythmAudio != null) rhythmAudio.close();
+            rhythmAudio = null;
+        }
+    }
+
+    private void finish(int score) {
+        if (submitted) return;
+        submitted = true;
+        clearButtons();
+        status.setText("기록 " + score + (gameId == 1 ? "ms" : "")
+            + " 제출 완료. 다른 플레이어를 기다리는 중...");
+        send.accept("MINIGAME_SCORE " + score);
+    }
+
+    private void readyButton() {
+        button("준비", () -> {
+            clearButtons();
+            status.setText("다른 플레이어의 준비를 기다리는 중...");
+            send.accept("MINIGAME_READY");
+        });
+    }
+
+    public void readyCount(int ready, int total) {
+        status.setText("준비 완료 " + ready + "/" + total + "명");
+    }
+
+    public void start(int delay) {
+        clearButtons();
+        if (gameId == 4) {
+            status.setText("열쇠 찾기 시작까지 3초");
+            timer = new Timer(delay, event -> {
+                timer.stop();
+                timer = null;
+                drawKeys();
+            });
+            timer.setRepeats(false);
+            timer.start();
+            return;
+        }
+        if (gameId == 1) {
+            status.setText("READY · 곧 GO가 표시됩니다.");
+            return;
+        }
+        if (gameId == 3) {
+            status.setText("책 넘기기 시작까지 3초");
+            timer = new Timer(delay, event -> {
+                timer.stop();
+                timer = null;
+                clicks = 0;
+                status.setText("넘긴 페이지: 0");
+                button("책 넘기기", () -> {
+                    if (submitted) return;
+                    status.setText("넘긴 페이지: " + ++clicks);
+                    send.accept("MINIGAME_COUNT " + clicks);
+                });
+                timer = new Timer(10000, end -> {
+                    timer.stop();
+                    timer = null;
+                    finish(clicks);
+                });
+                timer.setRepeats(false);
+                timer.start();
+            });
+            timer.setRepeats(false);
+            timer.start();
+            return;
+        }
+        if (gameId == 5) {
+            rhythmStart = System.nanoTime() + delay * 1_000_000L;
+            prepareRhythmAudio();
+            timer = new Timer(20, event -> rhythmTick());
+            timer.start();
+        }
+    }
+
+    public void go() {
+        if (gameId != 1 || submitted) return;
+        goTime = System.nanoTime();
+        status.setText("GO!");
+        button("수강 신청", () -> finish((int) Math.min(100000,
+            (System.nanoTime() - goTime) / 1_000_000)));
+    }
+
+    public void bookCount(int playerId, int count) {
+        bookCounts.put(playerId, count);
+        StringBuilder ranking = new StringBuilder("<html><b>실시간 순위</b><br>");
+        bookCounts.entrySet().stream()
+            .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
+            .forEach(entry -> ranking.append(playerName.apply(entry.getKey()))
+                .append(" ").append(entry.getValue()).append("회<br>"));
+        scoreboard.setText(ranking.append("</html>").toString());
+    }
+
+    public void rpsMatch(int number, int first, int second) {
+        rpsFirst = first;
+        rpsSecond = second;
+        clearButtons();
+        title.setText(number == 3 ? "가위바위보 3·4위 결정전"
+            : number == 4 ? "가위바위보 결승전"
+            : "가위바위보 준결승 " + number + "/2");
+        rpsLeft.setText("👊");
+        rpsRight.setText("👊");
+        status.setText("<html><div style='text-align:center'>" + playerName.apply(first)
+            + "  👊  VS  👊  " + playerName.apply(second) + "<br>선택 대기 중</div></html>");
+        if (myId == first || myId == second) {
+            buttons.setLayout(new GridLayout(1, 3, 8, 8));
+            String[] labels = { "✌ 가위", "✊ 바위", "✋ 보" };
+            for (int choice = 0; choice < 3; choice++) {
+                final int selected = choice;
+                button(labels[choice], () -> {
+                    clearButtons();
+                    if (myId == first) rpsLeft.setText(new String[] { "✌", "✊", "✋" }[selected]);
+                    else rpsRight.setText(new String[] { "✌", "✊", "✋" }[selected]);
+                    status.setText("선택 완료 · 상대 선택을 기다리는 중");
+                    send.accept("RPS_CHOICE " + selected);
+                });
+            }
+        } else {
+            status.setText(playerName.apply(first) + "  VS  " + playerName.apply(second)
+                + " · 관전 중");
+        }
+    }
+
+    public void rpsLocked(int playerId) {
+        if (playerId == rpsFirst || playerId == rpsSecond) {
+            scoreboard.setText(playerName.apply(playerId) + " 선택 완료");
+        }
+    }
+
+    public void rpsReveal(int first, int firstChoice, int second, int secondChoice, int winner) {
+        String[] icons = { "✌", "✊", "✋" };
+        scoreboard.setText("");
+        rpsLeft.setText(icons[firstChoice]);
+        rpsRight.setText(icons[secondChoice]);
+        status.setText("<html><div style='text-align:center'>" + playerName.apply(first)
+            + " " + icons[firstChoice] + "  VS  " + icons[secondChoice] + " "
+            + playerName.apply(second) + "<br>"
+            + (winner == 0 ? "무승부 · 재경기" : playerName.apply(winner) + " 승리")
+            + "</div></html>");
+    }
+
+    public void showWaiting(int count, int total) {
+        if (submitted) status.setText("기록 제출 완료. " + count + "/" + total
+            + "명 완료, 기다리는 중...");
+    }
+
+    public void showResults(String result) {
+        if (timer != null) timer.stop();
+        if (rhythmAudio != null) rhythmAudio.stop();
+        clearButtons();
+        status.setText("<html><div style='text-align:center'>" + result + "</div></html>");
+        button("보드로 돌아가기", this::dispose);
+        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+    }
+
+    public void stopGame() {
+        if (timer != null) timer.stop();
+        dispose();
+    }
+
+    @Override public void dispose() {
+        if (timer != null) timer.stop();
+        if (rhythmAudio != null) {
+            rhythmAudio.stop();
+            rhythmAudio.close();
+            rhythmAudio = null;
+        }
+        super.dispose();
+    }
+}
