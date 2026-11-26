@@ -34,6 +34,8 @@ public class GameServer {
     private boolean started;
     private int turn;
     private int round;
+    private int miniGameId;
+    private final java.util.Map<Integer, Integer> miniScores = new java.util.HashMap<>();
     private BoardRouteMap board;
     private TrophyManager trophies;
     private Player hostPlayer;
@@ -204,6 +206,9 @@ public class GameServer {
             case "BUY_TROPHY":
                 buyTrophy(player, value);
                 break;
+            case "MINIGAME_SCORE":
+                submitMiniGame(player, value);
+                break;
             default:
                 player.send("ERROR UNKNOWN_COMMAND");
         }
@@ -272,6 +277,8 @@ public class GameServer {
         started = true;
         round = 1;
         turn = 0;
+        miniGameId = 0;
+        miniScores.clear();
         trophies.reset();
         broadcast("START 1");
         for (Player participant : players) {
@@ -290,7 +297,7 @@ public class GameServer {
     }
 
     private void roll(Player player) {
-        if (!started || players.get(turn) != player || player.pendingSteps > 0
+        if (!started || miniGameId != 0 || players.get(turn) != player || player.pendingSteps > 0
                 || player.pendingTrophyOffer) {
             player.send("ERROR NOT_YOUR_TURN");
             return;
@@ -303,7 +310,7 @@ public class GameServer {
     }
 
     private void choose(Player player, String value) {
-        if (!started || players.get(turn) != player || player.pendingSteps <= 0) {
+        if (!started || miniGameId != 0 || players.get(turn) != player || player.pendingSteps <= 0) {
             player.send("ERROR NOT_YOUR_TURN");
             return;
         }
@@ -352,7 +359,7 @@ public class GameServer {
     }
 
     private void buyTrophy(Player player, String value) {
-        if (!started || players.get(turn) != player || !player.pendingTrophyOffer
+        if (!started || miniGameId != 0 || players.get(turn) != player || !player.pendingTrophyOffer
                 || (!value.equals("YES") && !value.equals("NO"))) {
             player.send("ERROR INVALID_TROPHY_CHOICE");
             return;
@@ -379,9 +386,38 @@ public class GameServer {
 
         if (turn == MAX_PLAYERS) {
             turn = 0;
-            round++;
+            miniGameId = random.nextInt(3) + 1;
+            miniScores.clear();
+            broadcast("MINIGAME " + round + " " + miniGameId);
+            return;
         }
+        broadcast("TURN " + round + " " + players.get(turn).id);
+    }
 
+    private void submitMiniGame(Player player, String value) {
+        if (!started || miniGameId == 0 || miniScores.containsKey(player.id)) {
+            player.send("ERROR INVALID_MINIGAME_SCORE");
+            return;
+        }
+        int score;
+        try { score = Integer.parseInt(value); }
+        catch (NumberFormatException e) { player.send("ERROR INVALID_MINIGAME_SCORE"); return; }
+        if (score < 0 || score > 100000 || (miniGameId == 3 && score > 10000)
+                || (miniGameId == 2 && score > 2)) {
+            player.send("ERROR INVALID_MINIGAME_SCORE");
+            return;
+        }
+        miniScores.put(player.id, score);
+        broadcast("MINIGAME_WAIT " + miniScores.size() + " " + MAX_PLAYERS);
+        if (miniScores.size() != MAX_PLAYERS) return;
+        StringBuilder results = new StringBuilder("MINIGAME_RESULT " + round + " " + miniGameId);
+        for (Player participant : players) {
+            results.append(" ").append(participant.id).append(":")
+                .append(miniScores.get(participant.id));
+        }
+        broadcast(results.toString());
+        miniGameId = 0;
+        round++;
         if (round > 10) {
             started = false;
             for (Player remaining : players) remaining.ready = false;

@@ -58,6 +58,7 @@ public class GameClient extends JFrame {
     private int confirmedCharacter;
     private int hostId;
     private boolean gameStarted;
+    private NetworkMiniGameFrame miniGameFrame;
     private boolean suppressCharacterEvents;
     private final Map<Integer, Integer> chosenCharacters = new HashMap<>();
     private final Map<Integer, String> playerNames = new HashMap<>();
@@ -382,6 +383,39 @@ public class GameClient extends JFrame {
 
     // 턴 안내와 게임 종료 메시지에 따라 조작 가능 여부를 바꾼다.
     private void updateGame(String message) {
+        if (message.startsWith("MINIGAME ")) {
+            String[] parts = message.split(" ");
+            if (miniGameFrame != null) miniGameFrame.stopGame();
+            rollButton.setEnabled(false);
+            miniGameFrame = new NetworkMiniGameFrame(Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2]), score -> send("MINIGAME_SCORE " + score));
+            miniGameFrame.setVisible(true);
+        }
+        if (message.startsWith("MINIGAME_WAIT ") && miniGameFrame != null) {
+            String[] parts = message.split(" ");
+            miniGameFrame.showWaiting(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+        }
+        if (message.startsWith("MINIGAME_RESULT ") && miniGameFrame != null) {
+            String[] parts = message.split(" ");
+            int gameId = Integer.parseInt(parts[2]);
+            String[] names = { "", "순발력", "가위바위보", "책 넘기기" };
+            String[] choices = { "가위", "바위", "보" };
+            StringBuilder result = new StringBuilder(names[gameId] + " 결과<br>");
+            int[] scores = new int[parts.length - 3];
+            for (int i = 3; i < parts.length; i++)
+                scores[i - 3] = Integer.parseInt(parts[i].split(":")[1]);
+            for (int i = 3; i < parts.length; i++) {
+                String[] entry = parts[i].split(":");
+                int id = Integer.parseInt(entry[0]);
+                int score = Integer.parseInt(entry[1]);
+                result.append(playerNames.getOrDefault(id, id + "번 플레이어"))
+                    .append(": ").append(gameId == 2 ? choices[score] : score)
+                    .append(gameId == 1 ? "ms" : gameId == 3 ? "회" : "")
+                    .append(gameId == 2 ? " / " + rpsWins(scores, i - 3) + "승" : "")
+                    .append("<br>");
+            }
+            miniGameFrame.showResults(result.toString());
+        }
         if (message.startsWith("STATUS ")) {
             String[] parts = message.split(" ");
             if (parts.length == 4 && Integer.parseInt(parts[1]) == myId) {
@@ -458,6 +492,10 @@ public class GameClient extends JFrame {
         }
 
         if (message.equals("END") || message.startsWith("STOP ")) {
+            if (miniGameFrame != null && message.startsWith("STOP ")) {
+                miniGameFrame.stopGame();
+                miniGameFrame = null;
+            }
             gameStarted = false;
             readyPlayers.clear();
             boardPanel.clearFocus();
@@ -468,6 +506,14 @@ public class GameClient extends JFrame {
             characterBox.setEnabled(true);
             refreshLobby();
         }
+    }
+
+    private static int rpsWins(int[] choices, int player) {
+        int wins = 0;
+        for (int i = 0; i < choices.length; i++) {
+            if (i != player && (choices[player] - choices[i] + 3) % 3 == 1) wins++;
+        }
+        return wins;
     }
 
     private boolean takenByOther(int character) {
