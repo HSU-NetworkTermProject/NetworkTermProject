@@ -19,6 +19,7 @@ public class MiniGamesCheck {
 
         checkClassroomKeys();
         checkRhythm();
+        checkRewards();
     }
 
     private static void checkClassroomKeys() {
@@ -75,5 +76,18 @@ public class MiniGamesCheck {
             assert CampusRhythmGame.judge(delta) == expected;
             assert CampusRhythmGame.judge(-delta) == expected;
         }
+    }
+
+    private static void checkRewards() {
+        assert Arrays.equals(MiniGameRanking.ranks(3, new int[] { 10, 10, 7, 3 }),
+                new int[] { 1, 1, 3, 4 });
+        assert Arrays.equals(MiniGameRanking.ranks(3, new int[] { 10, 10, 10, 3 }),
+                new int[] { 1, 1, 1, 4 });
+        assert Arrays.equals(MiniGameRanking.ranks(4, new int[] { 3, 5, 3, 8 }),
+                new int[] { 1, 3, 1, 4 });
+        assert Arrays.equals(MiniGameRanking.ranks(1, new int[] { 250, 180, 180, 400 }),
+                new int[] { 3, 1, 1, 4 });
+        assert MiniGameRanking.reward(1) == 50;
+        assert MiniGameRanking.reward(4) == 20;
     }
 }

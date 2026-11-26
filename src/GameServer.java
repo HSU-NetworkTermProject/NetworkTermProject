@@ -9,6 +9,10 @@ import java.net.Socket;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.Vector;
+import java.util.Arrays;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import javax.swing.JButton;
 import javax.swing.JFrame;
@@ -21,8 +25,7 @@ import javax.swing.SwingUtilities;
 public class GameServer {
     private static final int PORT = 5000;
     private static final int MAX_PLAYERS = 4;
-    // Temporary test balance until minigame coin rewards are implemented.
-    private static final int STARTING_COINS = 100;
+    private static final int STARTING_COINS = 50;
     private static final int TROPHY_PRICE = 100;
 
     private String roomCode;
@@ -36,6 +39,17 @@ public class GameServer {
     private int round;
     private int miniGameId;
     private final java.util.Map<Integer, Integer> miniScores = new java.util.HashMap<>();
+    private final ScheduledExecutorService miniClock = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "minigame-clock");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final java.util.Set<Integer> miniReady = new java.util.HashSet<>();
+    private final int[] rpsBracket = new int[MAX_PLAYERS];
+    private final java.util.Map<Integer, Integer> rpsChoices = new java.util.HashMap<>();
+    private final int[] rpsPlacements = new int[MAX_PLAYERS];
+    private int rpsMatch;
+    private long miniStartNanos;
     private BoardRouteMap board;
     private TrophyManager trophies;
     private Player hostPlayer;
@@ -209,6 +223,15 @@ public class GameServer {
             case "MINIGAME_SCORE":
                 submitMiniGame(player, value);
                 break;
+            case "MINIGAME_READY":
+                readyMiniGame(player);
+                break;
+            case "MINIGAME_COUNT":
+                updateBookCount(player, value);
+                break;
+            case "RPS_CHOICE":
+                chooseRps(player, value);
+                break;
             default:
                 player.send("ERROR UNKNOWN_COMMAND");
         }
@@ -279,6 +302,7 @@ public class GameServer {
         turn = 0;
         miniGameId = 0;
         miniScores.clear();
+        miniReady.clear();
         trophies.reset();
         broadcast("START 1");
         for (Player participant : players) {
@@ -386,16 +410,20 @@ public class GameServer {
 
         if (turn == MAX_PLAYERS) {
             turn = 0;
-            miniGameId = random.nextInt(3) + 1;
+            miniGameId = random.nextInt(5) + 1;
             miniScores.clear();
+            miniReady.clear();
             broadcast("MINIGAME " + round + " " + miniGameId);
+            if (miniGameId == 2) beginRps();
             return;
         }
         broadcast("TURN " + round + " " + players.get(turn).id);
     }
 
     private void submitMiniGame(Player player, String value) {
-        if (!started || miniGameId == 0 || miniScores.containsKey(player.id)) {
+        if (!started || miniGameId == 0 || miniGameId == 2
+                || miniReady.size() != MAX_PLAYERS || miniStartNanos == 0
+                || !miniReady.contains(player.id) || miniScores.containsKey(player.id)) {
             player.send("ERROR INVALID_MINIGAME_SCORE");
             return;
         }
@@ -403,20 +431,153 @@ public class GameServer {
         try { score = Integer.parseInt(value); }
         catch (NumberFormatException e) { player.send("ERROR INVALID_MINIGAME_SCORE"); return; }
         if (score < 0 || score > 100000 || (miniGameId == 3 && score > 10000)
-                || (miniGameId == 2 && score > 2)) {
+                || (miniGameId == 4 && (score < 3 || score > 18))
+                || (miniGameId == 5 && score > 8)) {
             player.send("ERROR INVALID_MINIGAME_SCORE");
             return;
         }
         miniScores.put(player.id, score);
         broadcast("MINIGAME_WAIT " + miniScores.size() + " " + MAX_PLAYERS);
         if (miniScores.size() != MAX_PLAYERS) return;
+        finishMiniGame();
+    }
+
+    private void readyMiniGame(Player player) {
+        if (!started || miniGameId == 0 || miniGameId == 2
+                || !miniReady.add(player.id)) return;
+        broadcast("MINIGAME_READY_COUNT " + miniReady.size() + " " + MAX_PLAYERS);
+        if (miniReady.size() == MAX_PLAYERS) {
+            miniStartNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            broadcast("MINIGAME_START " + miniGameId + " 3000");
+            if (miniGameId == 1) {
+                miniClock.schedule(() -> {
+                    synchronized (GameServer.this) {
+                        if (started && miniGameId == 1) broadcast("MINIGAME_GO");
+                    }
+                }, 3, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private void updateBookCount(Player player, String value) {
+        if (!started || miniGameId != 3 || miniStartNanos == 0
+                || !miniReady.contains(player.id) || miniScores.containsKey(player.id)) return;
+        int count;
+        try { count = Integer.parseInt(value); }
+        catch (NumberFormatException e) { return; }
+        if (count < 0 || count > 10000) return;
+        broadcast("MINIGAME_COUNT " + player.id + " " + count);
+    }
+
+    private void beginRps() {
+        for (int i = 0; i < MAX_PLAYERS; i++) rpsBracket[i] = players.get(i).id;
+        for (int i = MAX_PLAYERS - 1; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            int previous = rpsBracket[i];
+            rpsBracket[i] = rpsBracket[j];
+            rpsBracket[j] = previous;
+        }
+        Arrays.fill(rpsPlacements, 0);
+        rpsMatch = 0;
+        rpsChoices.clear();
+        broadcast("RPS_BRACKET " + rpsBracket[0] + " " + rpsBracket[1]
+            + " " + rpsBracket[2] + " " + rpsBracket[3]);
+        broadcastRpsMatch();
+    }
+
+    private void broadcastRpsMatch() {
+        rpsChoices.clear();
+        int first = rpsFirst();
+        int second = rpsSecond();
+        broadcast("RPS_MATCH " + (rpsMatch + 1) + " " + first + " " + second);
+    }
+
+    private int rpsFirst() {
+        return rpsMatch == 0 || rpsMatch == 3 ? rpsBracket[0]
+            : rpsMatch == 1 ? rpsBracket[2] : rpsBracket[1];
+    }
+
+    private int rpsSecond() {
+        return rpsMatch == 0 ? rpsBracket[1]
+            : rpsMatch == 3 ? rpsBracket[2] : rpsBracket[3];
+    }
+
+    private void chooseRps(Player player, String value) {
+        if (!started || miniGameId != 2 || rpsChoices.containsKey(player.id)) return;
+        int choice;
+        try { choice = Integer.parseInt(value); }
+        catch (NumberFormatException e) { return; }
+        if (choice < 0 || choice > 2) return;
+        int first = rpsFirst();
+        int second = rpsSecond();
+        if (player.id != first && player.id != second) return;
+        rpsChoices.put(player.id, choice);
+        broadcast("RPS_LOCKED " + player.id);
+        if (rpsChoices.size() < 2) return;
+        int outcome = RockPaperScissorsGame.winner(rpsChoices.get(first), rpsChoices.get(second));
+        broadcast("RPS_REVEAL " + first + " " + rpsChoices.get(first)
+            + " " + second + " " + rpsChoices.get(second)
+            + " " + (outcome == 0 ? 0 : outcome == 1 ? first : second));
+        if (outcome == 0) {
+            miniClock.schedule(() -> {
+                synchronized (GameServer.this) {
+                    if (started && miniGameId == 2) broadcastRpsMatch();
+                }
+            }, 2, TimeUnit.SECONDS);
+            return;
+        }
+        int winner = outcome == 1 ? first : second;
+        int loser = outcome == 1 ? second : first;
+        if (rpsMatch == 0) {
+            rpsBracket[0] = winner;
+            rpsBracket[1] = loser;
+        } else if (rpsMatch == 1) {
+            rpsBracket[2] = winner;
+            rpsBracket[3] = loser;
+        } else if (rpsMatch == 2) {
+            for (int i = 0; i < MAX_PLAYERS; i++) {
+                int id = players.get(i).id;
+                if (id == winner) rpsPlacements[i] = 3;
+                if (id == loser) rpsPlacements[i] = 4;
+            }
+        } else {
+            for (int i = 0; i < MAX_PLAYERS; i++) {
+                int id = players.get(i).id;
+                if (id == winner) rpsPlacements[i] = 1;
+                if (id == loser) rpsPlacements[i] = 2;
+            }
+        }
+        rpsMatch++;
+        miniClock.schedule(() -> {
+            synchronized (GameServer.this) {
+                if (!started || miniGameId != 2) return;
+                if (rpsMatch == 4) finishMiniGame();
+                else broadcastRpsMatch();
+            }
+        }, 2, TimeUnit.SECONDS);
+    }
+
+    private void finishMiniGame() {
+        int[] scores = new int[MAX_PLAYERS];
+        if (miniGameId != 2) {
+            for (int i = 0; i < MAX_PLAYERS; i++) scores[i] = miniScores.get(players.get(i).id);
+        }
+        int[] ranks = miniGameId == 2 ? rpsPlacements : MiniGameRanking.ranks(miniGameId, scores);
         StringBuilder results = new StringBuilder("MINIGAME_RESULT " + round + " " + miniGameId);
-        for (Player participant : players) {
+        for (int i = 0; i < MAX_PLAYERS; i++) {
+            Player participant = players.get(i);
+            int award = MiniGameRanking.reward(ranks[i]);
+            participant.coins += award;
             results.append(" ").append(participant.id).append(":")
-                .append(miniScores.get(participant.id));
+                .append(scores[i]).append(":").append(ranks[i]).append(":").append(award);
         }
         broadcast(results.toString());
+        for (Player participant : players) {
+            broadcast("STATUS " + participant.id + " " + participant.coins
+                + " " + participant.trophyCount);
+        }
         miniGameId = 0;
+        miniStartNanos = 0;
         round++;
         if (round > 10) {
             started = false;
