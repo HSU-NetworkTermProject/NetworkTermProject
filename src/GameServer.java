@@ -6,6 +6,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.Vector;
 
@@ -20,6 +21,9 @@ import javax.swing.SwingUtilities;
 public class GameServer {
     private static final int PORT = 5000;
     private static final int MAX_PLAYERS = 4;
+    // Temporary test balance until minigame coin rewards are implemented.
+    private static final int STARTING_COINS = 100;
+    private static final int TROPHY_PRICE = 100;
 
     private String roomCode;
     // 교재의 UserVec처럼 현재 접속한 클라이언트 서비스 스레드를 보관한다.
@@ -30,6 +34,9 @@ public class GameServer {
     private boolean started;
     private int turn;
     private int round;
+    private BoardRouteMap board;
+    private TrophyManager trophies;
+    private Player hostPlayer;
 
     public static void main(String[] args) throws IOException {
         if (GraphicsEnvironment.isHeadless() || (args.length > 0 && "--console".equals(args[0]))) {
@@ -73,6 +80,12 @@ public class GameServer {
     }
 
     private void run(int port) throws IOException {
+        try {
+            board = new BoardRouteMap(Path.of("assets/board/board_tiles_measured.csv"));
+            trophies = new TrophyManager(Path.of("assets/board/board_tiles_preset.csv"), random);
+        } catch (Exception e) {
+            throw new IOException("보드 설정을 읽지 못했습니다: " + e.getMessage(), e);
+        }
         ServerSocket server = new ServerSocket(port);
         log("서버 대기 중: " + port);
         new AcceptServer(server).start();
@@ -182,6 +195,15 @@ public class GameServer {
             case "ROLL":
                 roll(player);
                 break;
+            case "BEGIN":
+                begin(player);
+                break;
+            case "CHOOSE":
+                choose(player, value);
+                break;
+            case "BUY_TROPHY":
+                buyTrophy(player, value);
+                break;
             default:
                 player.send("ERROR UNKNOWN_COMMAND");
         }
@@ -209,6 +231,7 @@ public class GameServer {
         }
 
         player.id = nextId();
+        if (creating) hostPlayer = player;
         players.add(player);
         player.send("WELCOME " + player.id);
         if (creating) player.send("ROOM " + roomCode);
@@ -223,6 +246,7 @@ public class GameServer {
         }
 
         broadcast("JOIN " + player.id);
+        if (hostPlayer != null) broadcast("HOST " + hostPlayer.id);
         log("플레이어 " + player.id + " 방 입장");
     }
 
@@ -234,23 +258,123 @@ public class GameServer {
 
         player.ready = true;
         broadcast("READY " + player.id);
+    }
 
-        if (players.size() == MAX_PLAYERS && players.stream().allMatch(p -> p.ready)) {
-            started = true;
-            round = 1;
-            turn = 0;
-            broadcast("START 1");
-            broadcast("TURN " + round + " " + players.get(turn).id);
+    private void begin(Player player) {
+        if (player != hostPlayer) {
+            player.send("ERROR NOT_HOST");
+            return;
         }
+        if (started || players.size() != MAX_PLAYERS || !players.stream().allMatch(p -> p.ready)) {
+            player.send("ERROR NOT_READY");
+            return;
+        }
+        started = true;
+        round = 1;
+        turn = 0;
+        trophies.reset();
+        broadcast("START 1");
+        for (Player participant : players) {
+            participant.tileId = 0;
+            participant.pendingSteps = 0;
+            participant.pendingTrophyOffer = false;
+            participant.coins = STARTING_COINS;
+            participant.trophyCount = 0;
+            broadcast("MOVE " + participant.id + " 0");
+            broadcast("STATUS " + participant.id + " " + participant.coins
+                + " " + participant.trophyCount);
+        }
+        Integer trophy = trophies.activateIfNeeded();
+        broadcast("TROPHY " + (trophy == null ? "NONE" : trophy));
+        broadcast("TURN " + round + " " + players.get(turn).id);
     }
 
     private void roll(Player player) {
-        if (!started || players.get(turn) != player) {
+        if (!started || players.get(turn) != player || player.pendingSteps > 0
+                || player.pendingTrophyOffer) {
             player.send("ERROR NOT_YOUR_TURN");
             return;
         }
 
-        broadcast("ROLL " + player.id + " " + (random.nextInt(6) + 1));
+        int dice = random.nextInt(6) + 1;
+        broadcast("ROLL " + player.id + " " + dice);
+        player.pendingSteps = dice;
+        advance(player);
+    }
+
+    private void choose(Player player, String value) {
+        if (!started || players.get(turn) != player || player.pendingSteps <= 0) {
+            player.send("ERROR NOT_YOUR_TURN");
+            return;
+        }
+        int chosen;
+        try { chosen = Integer.parseInt(value); }
+        catch (NumberFormatException e) { player.send("ERROR INVALID_CHOICE"); return; }
+        int[] options = board.next(player.tileId);
+        boolean valid = false;
+        for (int option : options) if (option == chosen) valid = true;
+        if (options.length < 2 || !valid) {
+            player.send("ERROR INVALID_CHOICE");
+            return;
+        }
+        player.tileId = chosen;
+        player.pendingSteps--;
+        broadcast("MOVE " + player.id + " " + chosen);
+        advance(player);
+    }
+
+    private void advance(Player player) {
+        while (player.pendingSteps > 0) {
+            int[] options = board.next(player.tileId);
+            if (options.length == 0) {
+                player.pendingSteps = 0;
+                break;
+            }
+            if (options.length > 1) {
+                player.send("CHOICE " + player.id + " " + player.tileId + " "
+                    + player.pendingSteps + " " + options[0] + "|" + options[1]);
+                return;
+            }
+            player.tileId = options[0];
+            player.pendingSteps--;
+            broadcast("MOVE " + player.id + " " + player.tileId);
+        }
+
+        Integer activeTrophy = trophies.activeTileId();
+        if (activeTrophy != null && activeTrophy == player.tileId) {
+            player.pendingTrophyOffer = true;
+            player.send("TROPHY_OFFER " + player.id + " " + player.tileId
+                + " " + TROPHY_PRICE + " " + player.coins);
+            return;
+        }
+
+        finishTurn();
+    }
+
+    private void buyTrophy(Player player, String value) {
+        if (!started || players.get(turn) != player || !player.pendingTrophyOffer
+                || (!value.equals("YES") && !value.equals("NO"))) {
+            player.send("ERROR INVALID_TROPHY_CHOICE");
+            return;
+        }
+        player.pendingTrophyOffer = false;
+        if (value.equals("YES")) {
+            if (player.coins < TROPHY_PRICE) {
+                player.send("ERROR NOT_ENOUGH_COINS");
+            } else if (trophies.collectAt(player.tileId)) {
+                player.coins -= TROPHY_PRICE;
+                player.trophyCount++;
+                broadcast("STATUS " + player.id + " " + player.coins
+                    + " " + player.trophyCount);
+                broadcast("TROPHY_COLLECT " + player.id + " " + player.tileId);
+                Integer nextTrophy = trophies.activateIfNeeded();
+                broadcast("TROPHY " + (nextTrophy == null ? "NONE" : nextTrophy));
+            }
+        }
+        finishTurn();
+    }
+
+    private void finishTurn() {
         turn++;
 
         if (turn == MAX_PLAYERS) {
@@ -279,6 +403,11 @@ public class GameServer {
         String name;
         int character;
         boolean ready;
+        int tileId;
+        int pendingSteps;
+        int coins;
+        int trophyCount;
+        boolean pendingTrophyOffer;
 
         Player(Socket socket) throws IOException {
             super("client-service");
@@ -305,6 +434,11 @@ public class GameServer {
                     if (id != 0 && players.remove(this)) {
                         broadcast("LEAVE " + id);
 
+                        if (hostPlayer == this) {
+                            hostPlayer = players.isEmpty() ? null : players.get(0);
+                            if (hostPlayer != null) broadcast("HOST " + hostPlayer.id);
+                        }
+
                         if (started) {
                             started = false;
                             for (Player remaining : players) remaining.ready = false;
@@ -313,6 +447,7 @@ public class GameServer {
 
                         if (players.isEmpty()) {
                             roomCode = null;
+                            hostPlayer = null;
                             log("방 종료: 모든 플레이어가 퇴장했습니다.");
                         }
                     }
