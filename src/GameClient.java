@@ -491,14 +491,21 @@ public class GameClient extends JFrame {
             String[] parts = message.split(" ");
             if (parts.length == 5 && Integer.parseInt(parts[1]) == myId) {
                 String[] options = parts[4].split("\\|");
+                int[] targets = new int[options.length];
+                String[] labels = new String[options.length];
+                for (int i = 0; i < options.length; i++) {
+                    targets[i] = Integer.parseInt(options[i]);
+                    labels[i] = (i + 1) + "번 화살표";
+                }
+                boardPanel.showChoices(targets);
                 int chosen;
                 do {
                     chosen = JOptionPane.showOptionDialog(this,
-                        "갈림길 " + parts[2] + "번입니다. 남은 이동: " + parts[3]
-                            + "칸\n다음 칸을 선택하세요.",
+                        "남은 이동: " + parts[3] + "칸\n보드의 화살표를 보고 다음 칸을 선택하세요.",
                         "이동 방향 선택", JOptionPane.DEFAULT_OPTION,
-                        JOptionPane.QUESTION_MESSAGE, null, options, options[0]);
+                        JOptionPane.QUESTION_MESSAGE, null, labels, labels[0]);
                 } while (chosen < 0);
+                boardPanel.clearChoices();
                 send("CHOOSE " + options[chosen]);
             }
         }

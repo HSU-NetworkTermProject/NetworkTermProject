@@ -25,6 +25,7 @@ public class BoardGamePanel extends JPanel {
     private BufferedImage board;
     private Integer trophyTile;
     private Integer focusedPlayerId;
+    private int[] choiceTargets = new int[0];
 
     public BoardGamePanel() {
         setPreferredSize(new Dimension(680, 680));
@@ -69,11 +70,22 @@ public class BoardGamePanel extends JPanel {
         players.clear();
         trophyTile = null;
         focusedPlayerId = null;
+        choiceTargets = new int[0];
         repaint();
     }
 
     public void setTrophyTile(Integer tileId) {
         trophyTile = tileId;
+        repaint();
+    }
+
+    public void showChoices(int[] targets) {
+        choiceTargets = targets.clone();
+        repaint();
+    }
+
+    public void clearChoices() {
+        choiceTargets = new int[0];
         repaint();
     }
 
@@ -101,6 +113,26 @@ public class BoardGamePanel extends JPanel {
         g.drawImage(board, left, top, left + side, top + side,
             sourceX, sourceY, sourceX + sourceSide, sourceY + sourceSide, null);
         double scale = side / (double) sourceSide;
+
+        for (int i = 0; i < choiceTargets.length; i++) {
+            int[] p = positions.get(choiceTargets[i]);
+            if (p == null) continue;
+            int x = left + (int) Math.round((p[0] - sourceX) * scale);
+            int y = top + (int) Math.round((p[1] - sourceY) * scale);
+            int size = Math.max(18, side / 28);
+            g.setColor(Color.WHITE);
+            g.setStroke(new BasicStroke(7));
+            g.drawLine(x, y - size * 2, x, y - size / 2);
+            g.setColor(i == 0 ? new Color(0, 110, 220) : new Color(220, 55, 65));
+            g.setStroke(new BasicStroke(4));
+            g.drawLine(x, y - size * 2, x, y - size / 2);
+            Polygon arrow = new Polygon(
+                new int[] {x - size / 2, x + size / 2, x},
+                new int[] {y - size, y - size, y}, 3);
+            g.fillPolygon(arrow);
+            g.setFont(new Font("SansSerif", Font.BOLD, size));
+            g.drawString(Integer.toString(i + 1), x + size / 2, y - size);
+        }
 
         if (trophyTile != null && positions.containsKey(trophyTile)) {
             int[] p = positions.get(trophyTile);
