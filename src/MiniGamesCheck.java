@@ -89,5 +89,11 @@ public class MiniGamesCheck {
                 new int[] { 3, 1, 1, 4 });
         assert MiniGameRanking.reward(1) == 50;
         assert MiniGameRanking.reward(4) == 20;
+        assert Arrays.equals(FinalRanking.ranks(
+            new int[] {2, 1, 2, 0}, new int[] {50, 500, 80, 900}),
+            new int[] {2, 3, 1, 4});
+        assert Arrays.equals(FinalRanking.ranks(
+            new int[] {1, 1, 0, 1}, new int[] {100, 100, 900, 50}),
+            new int[] {1, 1, 4, 3});
     }
 }

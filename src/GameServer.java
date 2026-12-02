@@ -582,7 +582,20 @@ public class GameServer {
         if (round > 10) {
             started = false;
             for (Player remaining : players) remaining.ready = false;
-            broadcast("END");
+            int[] trophyCounts = new int[MAX_PLAYERS];
+            int[] coinCounts = new int[MAX_PLAYERS];
+            for (int i = 0; i < MAX_PLAYERS; i++) {
+                trophyCounts[i] = players.get(i).trophyCount;
+                coinCounts[i] = players.get(i).coins;
+            }
+            int[] finalRanks = FinalRanking.ranks(trophyCounts, coinCounts);
+            StringBuilder ending = new StringBuilder("END");
+            for (int i = 0; i < MAX_PLAYERS; i++) {
+                ending.append(" ").append(players.get(i).id).append(":")
+                    .append(trophyCounts[i]).append(":").append(coinCounts[i])
+                    .append(":").append(finalRanks[i]);
+            }
+            broadcast(ending.toString());
         } else {
             broadcast("TURN " + round + " " + players.get(turn).id);
         }

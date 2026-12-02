@@ -3,6 +3,7 @@ import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.FlowLayout;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.io.DataInputStream;
@@ -10,10 +11,13 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.Socket;
 import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.StringJoiner;
 
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -56,6 +60,8 @@ public class GameClient extends JFrame {
     private final JTextArea lobbyPlayers = new JTextArea(8, 24);
     private final JLabel roomLabel = new JLabel("방 코드 확인 중");
     private final JLabel walletLabel = new JLabel("코인: - / 트로피: -");
+    private final JLabel endingWinner = new JLabel("", JLabel.CENTER);
+    private final JTextArea endingRanks = new JTextArea();
 
     private Socket socket;
     private DataOutputStream out;
@@ -119,6 +125,29 @@ public class GameClient extends JFrame {
         lobbyView.add(lobbyTitle, BorderLayout.NORTH);
         lobbyView.add(lobbyPlayers, BorderLayout.CENTER);
         viewCards.add(lobbyView, "lobby");
+        JPanel endingView = new JPanel(new BorderLayout(16, 16));
+        endingView.setBackground(new Color(242, 246, 252));
+        JPanel endingHeader = new JPanel(new java.awt.GridLayout(2, 1, 0, 12));
+        endingHeader.setOpaque(false);
+        JLabel endingTitle = new JLabel("게임 종료", JLabel.CENTER);
+        endingTitle.setFont(endingTitle.getFont().deriveFont(Font.BOLD, 30f));
+        endingWinner.setFont(endingWinner.getFont().deriveFont(Font.BOLD, 23f));
+        endingHeader.add(endingTitle);
+        endingHeader.add(endingWinner);
+        endingRanks.setEditable(false);
+        endingRanks.setFont(endingRanks.getFont().deriveFont(Font.PLAIN, 21f));
+        endingRanks.setBackground(endingView.getBackground());
+        endingRanks.setMargin(new java.awt.Insets(24, 35, 24, 20));
+        JButton endingBack = new JButton("로비로 돌아가기");
+        endingBack.addActionListener(event -> {
+            viewLayout.show(viewCards, "lobby");
+            readyButton.setEnabled(characterBox.getSelectedIndex() > 0);
+            refreshLobby();
+        });
+        endingView.add(endingHeader, BorderLayout.NORTH);
+        endingView.add(new JScrollPane(endingRanks), BorderLayout.CENTER);
+        endingView.add(endingBack, BorderLayout.SOUTH);
+        viewCards.add(endingView, "ending");
         gameArea.setPreferredSize(new Dimension(680, 680));
         gameArea.add(boardPanel, JLayeredPane.DEFAULT_LAYER);
         gameArea.addComponentListener(new ComponentAdapter() {
@@ -326,7 +355,7 @@ public class GameClient extends JFrame {
         return message.startsWith("MOVE ") || message.startsWith("CHOICE ")
             || message.startsWith("TURN ") || message.startsWith("TROPHY ")
             || message.startsWith("TROPHY_OFFER ") || message.startsWith("STATUS ")
-            || message.startsWith("MINIGAME ") || message.equals("END")
+            || message.startsWith("MINIGAME ") || message.startsWith("END ")
             || message.startsWith("STOP ");
     }
 
@@ -344,6 +373,32 @@ public class GameClient extends JFrame {
         gameArea.remove(miniGamePanel);
         miniGamePanel = null;
         gameArea.repaint();
+    }
+
+    private void showEnding(String message) {
+        String[] entries = message.substring(4).split(" ");
+        Arrays.sort(entries, Comparator.comparingInt(entry -> Integer.parseInt(entry.split(":")[3])));
+        StringJoiner winners = new StringJoiner(", ");
+        int winnerCount = 0;
+        StringBuilder standings = new StringBuilder();
+        for (String entry : entries) {
+            String[] fields = entry.split(":");
+            int id = Integer.parseInt(fields[0]);
+            int rank = Integer.parseInt(fields[3]);
+            String name = playerNames.getOrDefault(id, id + "번 플레이어");
+            if (rank == 1) {
+                winners.add(name);
+                winnerCount++;
+            }
+            standings.append(rank).append("위  ").append(name)
+                .append("    트로피 ").append(fields[1]).append("개")
+                .append("    코인 ").append(fields[2]).append("개\n\n");
+        }
+        endingWinner.setText((winnerCount > 1 ? "공동 우승: " : "우승: ")
+            + winners);
+        endingRanks.setText(standings.toString());
+        endingRanks.setCaretPosition(0);
+        viewLayout.show(viewCards, "ending");
     }
 
     private void animateRoll(int result) {
@@ -602,8 +657,21 @@ public class GameClient extends JFrame {
             characterBox.setEnabled(false);
         }
 
-        if (message.equals("END") || message.startsWith("STOP ")) {
-            if (message.startsWith("STOP ") || message.equals("END")) hideMiniGame();
+        if (message.startsWith("END ")) {
+            hideMiniGame();
+            stopRollAnimation();
+            gameStarted = false;
+            readyPlayers.clear();
+            boardPanel.setRollAvailable(false);
+            readyButton.setEnabled(false);
+            characterBox.setEnabled(true);
+            showEnding(message);
+            return;
+        }
+
+        if (message.startsWith("STOP ")) {
+            hideMiniGame();
+            stopRollAnimation();
             gameStarted = false;
             readyPlayers.clear();
             boardPanel.clearFocus();
