@@ -2,10 +2,14 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.FlowLayout;
+import java.awt.Dimension;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.Socket;
+import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -16,6 +20,7 @@ import javax.swing.JComboBox;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JLayeredPane;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -23,6 +28,7 @@ import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 
 public class GameClient extends JFrame {
     private final JTextField hostField = new JTextField("localhost", 12);
@@ -37,9 +43,9 @@ public class GameClient extends JFrame {
     private final JButton readyButton = new JButton("준비");
     private final JButton startButton = new JButton("게임 시작");
     private final JButton leaveButton = new JButton("방 나가기");
-    private final JButton rollButton = new JButton("주사위");
     private final JTextArea messages = new JTextArea(18, 28);
     private final BoardGamePanel boardPanel = new BoardGamePanel();
+    private final JLayeredPane gameArea = new JLayeredPane();
     private final JTextField chatField = new JTextField(32);
     private final JButton chatButton = new JButton("보내기");
     private final CardLayout topLayout = new CardLayout();
@@ -58,13 +64,18 @@ public class GameClient extends JFrame {
     private int confirmedCharacter;
     private int hostId;
     private boolean gameStarted;
-    private NetworkMiniGameFrame miniGameFrame;
+    private NetworkMiniGamePanel miniGamePanel;
     private boolean suppressCharacterEvents;
     private final Map<Integer, Integer> chosenCharacters = new HashMap<>();
     private final Map<Integer, String> playerNames = new HashMap<>();
     private final Set<Integer> joinedPlayers = new HashSet<>();
     private final Set<Integer> readyPlayers = new HashSet<>();
     private volatile boolean leavingRoom;
+    private final ArrayDeque<String> pendingGameMessages = new ArrayDeque<>();
+    private Timer rollTimer;
+    private Timer holdTimer;
+    private Timer moveTimer;
+    private boolean rolling;
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new GameClient().setVisible(true));
@@ -94,7 +105,6 @@ public class GameClient extends JFrame {
         lobby.add(readyButton);
         lobby.add(startButton);
         lobby.add(leaveButton);
-        lobby.add(rollButton);
         lobby.add(walletLabel);
 
         topCards.add(entrance, "entrance");
@@ -109,7 +119,22 @@ public class GameClient extends JFrame {
         lobbyView.add(lobbyTitle, BorderLayout.NORTH);
         lobbyView.add(lobbyPlayers, BorderLayout.CENTER);
         viewCards.add(lobbyView, "lobby");
-        viewCards.add(boardPanel, "game");
+        gameArea.setPreferredSize(new Dimension(680, 680));
+        gameArea.add(boardPanel, JLayeredPane.DEFAULT_LAYER);
+        gameArea.addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent event) {
+                boardPanel.setBounds(0, 0, gameArea.getWidth(), gameArea.getHeight());
+                if (miniGamePanel != null && miniGamePanel.getParent() == gameArea) {
+                    int width = Math.min(miniGamePanel.getPreferredSize().width,
+                        gameArea.getWidth() - 24);
+                    int height = Math.min(miniGamePanel.getPreferredSize().height,
+                        gameArea.getHeight() - 24);
+                    miniGamePanel.setBounds((gameArea.getWidth() - width) / 2,
+                        (gameArea.getHeight() - height) / 2, width, height);
+                }
+            }
+        });
+        viewCards.add(gameArea, "game");
         viewLayout.show(viewCards, "lobby");
         JSplitPane content = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,
             viewCards, new JScrollPane(messages));
@@ -122,8 +147,8 @@ public class GameClient extends JFrame {
 
         readyButton.setEnabled(false);
         startButton.setVisible(false);
-        rollButton.setVisible(false);
-        rollButton.setEnabled(false);
+        boardPanel.setRollAction(() -> send("ROLL"));
+        boardPanel.setChoiceAction(target -> send("CHOOSE " + target));
         chatButton.setEnabled(false);
 
         createButton.addActionListener(e -> connect(true));
@@ -158,10 +183,6 @@ public class GameClient extends JFrame {
             startButton.setEnabled(false);
         });
         leaveButton.addActionListener(e -> leaveRoom());
-        rollButton.addActionListener(e -> {
-            send("ROLL");
-            rollButton.setEnabled(false);
-        });
         chatField.addActionListener(e -> sendChat());
         chatButton.addActionListener(e -> sendChat());
 
@@ -240,10 +261,7 @@ public class GameClient extends JFrame {
                 myId = 0;
                 hostId = 0;
                 gameStarted = false;
-                if (miniGameFrame != null) {
-                    miniGameFrame.stopGame();
-                    miniGameFrame = null;
-                }
+                hideMiniGame();
                 topLayout.show(topCards, "entrance");
                 viewLayout.show(viewCards, "lobby");
                 lobbyTitle.setText("방을 만들거나 참가하세요.");
@@ -256,6 +274,7 @@ public class GameClient extends JFrame {
                 readyPlayers.clear();
                 lobbyPlayers.setText("");
                 boardPanel.clearGame();
+                stopRollAnimation();
                 suppressCharacterEvents = true;
                 characterBox.setSelectedIndex(0);
                 suppressCharacterEvents = false;
@@ -267,7 +286,7 @@ public class GameClient extends JFrame {
                 startButton.setVisible(false);
                 startButton.setEnabled(false);
                 walletLabel.setText("코인: - / 트로피: -");
-                rollButton.setEnabled(false);
+                boardPanel.setRollAvailable(false);
                 chatButton.setEnabled(false);
                 hostField.setEnabled(true);
                 portField.setEnabled(true);
@@ -297,9 +316,65 @@ public class GameClient extends JFrame {
         messages.append(message + "\n");
 
         updateLobby(message);
-        updateGame(message);
+        if (rolling && isGameProgress(message)) pendingGameMessages.add(message);
+        else updateGame(message);
 
         messages.setCaretPosition(messages.getDocument().getLength());
+    }
+
+    private static boolean isGameProgress(String message) {
+        return message.startsWith("MOVE ") || message.startsWith("CHOICE ")
+            || message.startsWith("TURN ") || message.startsWith("TROPHY ")
+            || message.startsWith("TROPHY_OFFER ") || message.startsWith("STATUS ")
+            || message.startsWith("MINIGAME ") || message.equals("END")
+            || message.startsWith("STOP ");
+    }
+
+    private void stopRollAnimation() {
+        if (rollTimer != null) rollTimer.stop();
+        if (holdTimer != null) holdTimer.stop();
+        if (moveTimer != null) moveTimer.stop();
+        pendingGameMessages.clear();
+        rolling = false;
+    }
+
+    private void hideMiniGame() {
+        if (miniGamePanel == null) return;
+        miniGamePanel.stopGame();
+        gameArea.remove(miniGamePanel);
+        miniGamePanel = null;
+        gameArea.repaint();
+    }
+
+    private void animateRoll(int result) {
+        stopRollAnimation();
+        rolling = true;
+        boardPanel.rollDie(result, 0);
+        final int[] frame = {0};
+        rollTimer = new Timer(33, event -> {
+            if (++frame[0] < 36) {
+                boardPanel.rollDie(result, frame[0] / 36.0);
+                return;
+            }
+            rollTimer.stop();
+            boardPanel.showDie(result);
+            holdTimer = new Timer(350, done -> {
+                ((Timer) done.getSource()).stop();
+                rolling = false;
+                moveTimer = new Timer(220, step -> {
+                    if (pendingGameMessages.isEmpty()) {
+                        moveTimer.stop();
+                        return;
+                    }
+                    updateGame(pendingGameMessages.remove());
+                });
+                moveTimer.setInitialDelay(0);
+                moveTimer.start();
+            });
+            holdTimer.setRepeats(false);
+            holdTimer.start();
+        });
+        rollTimer.start();
     }
 
     // 서버가 확정한 참가자 정보를 화면에 반영한다.
@@ -387,45 +462,56 @@ public class GameClient extends JFrame {
 
     // 턴 안내와 게임 종료 메시지에 따라 조작 가능 여부를 바꾼다.
     private void updateGame(String message) {
+        if (message.startsWith("ROLL ")) {
+            String[] parts = message.split(" ");
+            animateRoll(Integer.parseInt(parts[2]));
+        }
         if (message.startsWith("MINIGAME ")) {
             String[] parts = message.split(" ");
-            if (miniGameFrame != null) miniGameFrame.stopGame();
-            rollButton.setEnabled(false);
-            miniGameFrame = new NetworkMiniGameFrame(Integer.parseInt(parts[1]),
+            hideMiniGame();
+            boardPanel.setRollAvailable(false);
+            miniGamePanel = new NetworkMiniGamePanel(Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2]), myId, this::send,
-                id -> playerNames.getOrDefault(id, id + "번 플레이어"));
-            miniGameFrame.setVisible(true);
+                id -> playerNames.getOrDefault(id, id + "번 플레이어"), this::hideMiniGame);
+            gameArea.add(miniGamePanel, JLayeredPane.POPUP_LAYER);
+            int width = Math.min(miniGamePanel.getPreferredSize().width,
+                gameArea.getWidth() - 24);
+            int height = Math.min(miniGamePanel.getPreferredSize().height,
+                gameArea.getHeight() - 24);
+            miniGamePanel.setBounds((gameArea.getWidth() - width) / 2,
+                (gameArea.getHeight() - height) / 2, width, height);
+            gameArea.repaint();
         }
-        if (message.startsWith("MINIGAME_READY_COUNT ") && miniGameFrame != null) {
+        if (message.startsWith("MINIGAME_READY_COUNT ") && miniGamePanel != null) {
             String[] parts = message.split(" ");
-            miniGameFrame.readyCount(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+            miniGamePanel.readyCount(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
         }
-        if (message.startsWith("MINIGAME_START ") && miniGameFrame != null) {
-            miniGameFrame.start(Integer.parseInt(message.split(" ")[2]));
+        if (message.startsWith("MINIGAME_START ") && miniGamePanel != null) {
+            miniGamePanel.start(Integer.parseInt(message.split(" ")[2]));
         }
-        if (message.equals("MINIGAME_GO") && miniGameFrame != null) miniGameFrame.go();
-        if (message.startsWith("MINIGAME_COUNT ") && miniGameFrame != null) {
+        if (message.equals("MINIGAME_GO") && miniGamePanel != null) miniGamePanel.go();
+        if (message.startsWith("MINIGAME_COUNT ") && miniGamePanel != null) {
             String[] parts = message.split(" ");
-            miniGameFrame.bookCount(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+            miniGamePanel.bookCount(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
         }
-        if (message.startsWith("RPS_MATCH ") && miniGameFrame != null) {
+        if (message.startsWith("RPS_MATCH ") && miniGamePanel != null) {
             String[] parts = message.split(" ");
-            miniGameFrame.rpsMatch(Integer.parseInt(parts[1]),
+            miniGamePanel.rpsMatch(Integer.parseInt(parts[1]),
                 Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
         }
-        if (message.startsWith("RPS_LOCKED ") && miniGameFrame != null) {
-            miniGameFrame.rpsLocked(Integer.parseInt(message.substring(11)));
+        if (message.startsWith("RPS_LOCKED ") && miniGamePanel != null) {
+            miniGamePanel.rpsLocked(Integer.parseInt(message.substring(11)));
         }
-        if (message.startsWith("RPS_REVEAL ") && miniGameFrame != null) {
+        if (message.startsWith("RPS_REVEAL ") && miniGamePanel != null) {
             String[] parts = message.split(" ");
-            miniGameFrame.rpsReveal(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]),
+            miniGamePanel.rpsReveal(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]),
                 Integer.parseInt(parts[3]), Integer.parseInt(parts[4]), Integer.parseInt(parts[5]));
         }
-        if (message.startsWith("MINIGAME_WAIT ") && miniGameFrame != null) {
+        if (message.startsWith("MINIGAME_WAIT ") && miniGamePanel != null) {
             String[] parts = message.split(" ");
-            miniGameFrame.showWaiting(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+            miniGamePanel.showWaiting(Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
         }
-        if (message.startsWith("MINIGAME_RESULT ") && miniGameFrame != null) {
+        if (message.startsWith("MINIGAME_RESULT ") && miniGamePanel != null) {
             String[] parts = message.split(" ");
             int gameId = Integer.parseInt(parts[2]);
             String[] names = { "", "순발력", "가위바위보", "책 넘기기",
@@ -443,7 +529,7 @@ public class GameClient extends JFrame {
                     .append(entry[3]).append("코인")
                     .append("<br>");
             }
-            miniGameFrame.showResults(result.toString());
+            miniGamePanel.showResults(result.toString());
         }
         if (message.startsWith("STATUS ")) {
             String[] parts = message.split(" ");
@@ -492,21 +578,10 @@ public class GameClient extends JFrame {
             if (parts.length == 5 && Integer.parseInt(parts[1]) == myId) {
                 String[] options = parts[4].split("\\|");
                 int[] targets = new int[options.length];
-                String[] labels = new String[options.length];
                 for (int i = 0; i < options.length; i++) {
                     targets[i] = Integer.parseInt(options[i]);
-                    labels[i] = (i + 1) + "번 화살표";
                 }
                 boardPanel.showChoices(targets);
-                int chosen;
-                do {
-                    chosen = JOptionPane.showOptionDialog(this,
-                        "남은 이동: " + parts[3] + "칸\n보드의 화살표를 보고 다음 칸을 선택하세요.",
-                        "이동 방향 선택", JOptionPane.DEFAULT_OPTION,
-                        JOptionPane.QUESTION_MESSAGE, null, labels, labels[0]);
-                } while (chosen < 0);
-                boardPanel.clearChoices();
-                send("CHOOSE " + options[chosen]);
             }
         }
 
@@ -514,7 +589,8 @@ public class GameClient extends JFrame {
             String[] parts = message.split(" ");
             int currentPlayerId = Integer.parseInt(parts[2]);
             boardPanel.focusPlayer(currentPlayerId);
-            rollButton.setEnabled(currentPlayerId == myId);
+            boardPanel.hideDie();
+            boardPanel.setRollAvailable(currentPlayerId == myId);
         }
 
         if (message.startsWith("START ")) {
@@ -523,21 +599,16 @@ public class GameClient extends JFrame {
             viewLayout.show(viewCards, "game");
             startButton.setVisible(false);
             readyButton.setEnabled(false);
-            rollButton.setVisible(true);
             characterBox.setEnabled(false);
         }
 
         if (message.equals("END") || message.startsWith("STOP ")) {
-            if (miniGameFrame != null && message.startsWith("STOP ")) {
-                miniGameFrame.stopGame();
-                miniGameFrame = null;
-            }
+            if (message.startsWith("STOP ") || message.equals("END")) hideMiniGame();
             gameStarted = false;
             readyPlayers.clear();
             boardPanel.clearFocus();
             viewLayout.show(viewCards, "lobby");
-            rollButton.setEnabled(false);
-            rollButton.setVisible(false);
+            boardPanel.setRollAvailable(false);
             readyButton.setEnabled(characterBox.getSelectedIndex() > 0);
             characterBox.setEnabled(true);
             refreshLobby();

@@ -3,6 +3,7 @@ import java.awt.Color;
 import java.awt.Graphics;
 import java.awt.GridLayout;
 import java.awt.Font;
+import java.awt.Dimension;
 import java.awt.event.ActionEvent;
 import java.util.Random;
 import java.util.Map;
@@ -12,7 +13,6 @@ import java.util.function.IntFunction;
 import javax.swing.AbstractAction;
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.KeyStroke;
@@ -23,11 +23,12 @@ import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
 
 /** One local attempt per client; the server gathers all four results. */
-public class NetworkMiniGameFrame extends JFrame {
+public class NetworkMiniGamePanel extends JPanel {
     private final JLabel title = new JLabel("", SwingConstants.CENTER);
     private final JLabel status = new JLabel("", SwingConstants.CENTER);
     private final JPanel buttons = new JPanel();
     private final Consumer<String> send;
+    private final Runnable onReturn;
     private final IntFunction<String> playerName;
     private final int myId;
     private final int gameId;
@@ -58,21 +59,22 @@ public class NetworkMiniGameFrame extends JFrame {
     private JLabel rpsRight;
     private final JLabel scoreboard = new JLabel("", SwingConstants.CENTER);
 
-    public NetworkMiniGameFrame(int round, int gameId, int myId,
-            Consumer<String> send, IntFunction<String> playerName) {
-        super("라운드 " + round + " 미니게임");
+    public NetworkMiniGamePanel(int round, int gameId, int myId,
+            Consumer<String> send, IntFunction<String> playerName, Runnable onReturn) {
         this.gameId = gameId;
         this.myId = myId;
         this.send = send;
         this.playerName = playerName;
-        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        this.onReturn = onReturn;
+        setOpaque(true);
+        setBackground(new Color(245, 248, 252));
+        setPreferredSize(new Dimension(560, gameId == 5 ? 500 : 340));
         setLayout(new BorderLayout(8, 8));
+        title.setText("라운드 " + round + " 미니게임");
         add(title, BorderLayout.NORTH);
         add(status, BorderLayout.CENTER);
         add(buttons, BorderLayout.SOUTH);
         add(scoreboard, BorderLayout.WEST);
-        setSize(520, 250);
-        setLocationRelativeTo(null);
         if (gameId == 1) reaction();
         else if (gameId == 2) rockPaperScissors();
         else if (gameId == 3) bookFlip();
@@ -103,7 +105,6 @@ public class NetworkMiniGameFrame extends JFrame {
     private void rockPaperScissors() {
         title.setText("강의실 가위바위보");
         status.setText("대진을 기다리는 중...");
-        setSize(760, 320);
         remove(status);
         JPanel arena = new JPanel(new GridLayout(1, 3, 12, 0));
         rpsLeft = new JLabel("👊", SwingConstants.CENTER);
@@ -125,7 +126,6 @@ public class NetworkMiniGameFrame extends JFrame {
     }
 
     private void classroomKeys() {
-        setSize(740, 350);
         title.setText("강의실 열쇠 찾기");
         keyAnswers = ClassroomKeyGame.generateAnswers(random);
         status.setText("각자 다른 퍼즐을 풉니다. 준비를 누르면 함께 시작합니다.");
@@ -195,7 +195,6 @@ public class NetworkMiniGameFrame extends JFrame {
     }
 
     private void rhythm() {
-        setSize(760, 520);
         title.setText("캠퍼스 리듬게임 · 내 레인 " + "QWER".charAt(myId - 1));
         status.setText("같은 채보를 보며 자기 레인의 노트에 Space를 누르세요.");
         remove(status);
@@ -205,9 +204,9 @@ public class NetworkMiniGameFrame extends JFrame {
         center.add(rhythmBoard, BorderLayout.CENTER);
         add(center, BorderLayout.CENTER);
         readyButton();
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+        getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
             .put(KeyStroke.getKeyStroke("pressed SPACE"), "rhythm-hit");
-        getRootPane().getActionMap().put("rhythm-hit", new AbstractAction() {
+        getActionMap().put("rhythm-hit", new AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) {
                 rhythmHit(myId - 1);
             }
@@ -465,22 +464,18 @@ public class NetworkMiniGameFrame extends JFrame {
         if (rhythmAudio != null) rhythmAudio.stop();
         clearButtons();
         status.setText("<html><div style='text-align:center'>" + result + "</div></html>");
-        button("보드로 돌아가기", this::dispose);
-        setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+        button("보드로 돌아가기", () -> {
+            stopGame();
+            onReturn.run();
+        });
     }
 
     public void stopGame() {
-        if (timer != null) timer.stop();
-        dispose();
-    }
-
-    @Override public void dispose() {
         if (timer != null) timer.stop();
         if (rhythmAudio != null) {
             rhythmAudio.stop();
             rhythmAudio.close();
             rhythmAudio = null;
         }
-        super.dispose();
     }
 }

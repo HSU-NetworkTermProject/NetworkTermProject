@@ -6,12 +6,16 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
 import java.awt.RenderingHints;
+import java.awt.Cursor;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
 import javax.swing.JPanel;
 
 /** Board view for the copied client. The server remains authoritative for positions. */
@@ -26,9 +30,36 @@ public class BoardGamePanel extends JPanel {
     private Integer trophyTile;
     private Integer focusedPlayerId;
     private int[] choiceTargets = new int[0];
+    private int dieFace;
+    private double dieProgress = 1;
+    private Integer dieTile;
+    private boolean rollAvailable;
+    private Runnable rollAction;
+    private IntConsumer choiceAction;
 
     public BoardGamePanel() {
         setPreferredSize(new Dimension(680, 680));
+        addMouseListener(new MouseAdapter() {
+            @Override public void mouseClicked(MouseEvent event) {
+                if (choiceTargets.length > 0) {
+                    for (int target : choiceTargets) {
+                        int[] point = tileOnScreen(target);
+                        if (point != null && Math.abs(event.getX() - point[0]) < 35
+                                && event.getY() >= point[1] - 70
+                                && event.getY() <= point[1] + 25) {
+                            clearChoices();
+                            if (choiceAction != null) choiceAction.accept(target);
+                            return;
+                        }
+                    }
+                    return;
+                }
+                if (rollAvailable && rollAction != null) {
+                    setRollAvailable(false);
+                    rollAction.run();
+                }
+            }
+        });
         try {
             List<String> rows = Files.readAllLines(Path.of("assets/board/board_tiles_measured.csv"));
             for (int i = 1; i < rows.size(); i++) {
@@ -71,6 +102,9 @@ public class BoardGamePanel extends JPanel {
         trophyTile = null;
         focusedPlayerId = null;
         choiceTargets = new int[0];
+        dieFace = 0;
+        dieTile = null;
+        setRollAvailable(false);
         repaint();
     }
 
@@ -81,12 +115,62 @@ public class BoardGamePanel extends JPanel {
 
     public void showChoices(int[] targets) {
         choiceTargets = targets.clone();
+        setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         repaint();
     }
 
     public void clearChoices() {
         choiceTargets = new int[0];
+        setRollAvailable(rollAvailable);
         repaint();
+    }
+
+    public void showDie(int face) {
+        dieFace = face;
+        dieProgress = 1;
+        repaint();
+    }
+
+    public void rollDie(int result, double progress) {
+        if (dieFace == 0 && focusedPlayerId != null) dieTile = players.get(focusedPlayerId);
+        dieFace = result;
+        dieProgress = progress;
+        repaint();
+    }
+
+    public void hideDie() {
+        dieFace = 0;
+        dieTile = null;
+        repaint();
+    }
+
+    public void setRollAvailable(boolean available) {
+        rollAvailable = available;
+        setCursor(Cursor.getPredefinedCursor(available || choiceTargets.length > 0
+            ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+        repaint();
+    }
+
+    public void setRollAction(Runnable action) { rollAction = action; }
+
+    public void setChoiceAction(IntConsumer action) { choiceAction = action; }
+
+    private int[] tileOnScreen(int tileId) {
+        int[] point = positions.get(tileId);
+        if (point == null) return null;
+        int side = Math.min(getWidth(), getHeight());
+        int sourceSide = focusedPlayerId != null && players.containsKey(focusedPlayerId)
+            ? (int) Math.round(2048 / 1.7) : 2048;
+        int sourceX = 0, sourceY = 0;
+        if (sourceSide < 2048) {
+            int[] center = positions.get(players.get(focusedPlayerId));
+            sourceX = clamp(center[0] - sourceSide / 2, 0, 2048 - sourceSide);
+            sourceY = clamp(center[1] - sourceSide / 2, 0, 2048 - sourceSide);
+        }
+        return new int[] {
+            (getWidth() - side) / 2 + (int) Math.round((point[0] - sourceX) * side / (double) sourceSide),
+            (getHeight() - side) / 2 + (int) Math.round((point[1] - sourceY) * side / (double) sourceSide)
+        };
     }
 
     @Override protected void paintComponent(Graphics graphics) {
@@ -113,6 +197,14 @@ public class BoardGamePanel extends JPanel {
         g.drawImage(board, left, top, left + side, top + side,
             sourceX, sourceY, sourceX + sourceSide, sourceY + sourceSide, null);
         double scale = side / (double) sourceSide;
+
+        if (rollAvailable) {
+            g.setColor(new Color(25, 35, 55, 215));
+            g.fillRoundRect(left + 12, top + 12, 225, 34, 14, 14);
+            g.setColor(Color.WHITE);
+            g.setFont(new Font("SansSerif", Font.BOLD, 15));
+            g.drawString("보드를 클릭해 주사위 굴리기", left + 24, top + 35);
+        }
 
         for (int i = 0; i < choiceTargets.length; i++) {
             int[] p = positions.get(choiceTargets[i]);
@@ -156,6 +248,13 @@ public class BoardGamePanel extends JPanel {
             g.setFont(new Font("SansSerif", Font.BOLD, Math.max(11, radius)));
             String label = Integer.toString(id);
             g.drawString(label, x - g.getFontMetrics().stringWidth(label) / 2, y + 4);
+        }
+        if (dieFace >= 1 && dieFace <= 6 && dieTile != null) {
+            int[] point = tileOnScreen(dieTile);
+            int size = Math.max(27, side / 16);
+            size += (int) Math.round(size * 0.4 * (1 - dieProgress));
+            if (point != null) Dice3DRenderer.draw(g, point[0], point[1],
+                size, dieFace, dieProgress);
         }
         g.dispose();
     }
