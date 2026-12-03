@@ -17,8 +17,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.function.IntConsumer;
 import javax.swing.JPanel;
+import javax.swing.Timer;
 
 /** Board view for the copied client. The server remains authoritative for positions. */
 public class BoardGamePanel extends JPanel {
@@ -27,7 +31,23 @@ public class BoardGamePanel extends JPanel {
         new Color(244, 143, 39), new Color(156, 75, 191)
     };
     private final Map<Integer, int[]> positions = new HashMap<>();
+    private final Map<Integer, int[]> routeTargets = new HashMap<>();
     private final Map<Integer, Integer> players = new HashMap<>();
+    private final Map<Integer, Integer> displayedTiles = new HashMap<>();
+    private final Map<Integer, Integer> characters = new HashMap<>();
+    private final Map<Integer, Long> rewards = new HashMap<>();
+    private final Set<Integer> deferredRewards = new HashSet<>();
+    private final ArrayDeque<Step> steps = new ArrayDeque<>();
+    private final Timer motionTimer = new Timer(16, event -> {
+        advanceMotion(System.nanoTime());
+        repaint();
+    });
+    private static final long STEP_NS = 155_000_000L;
+    private static final long REWARD_NS = 650_000_000L;
+    private record Step(int player, int from, int to) {}
+    private record Foot(int player, double x, double y, double hop, double squash, double reward) {}
+    private long stepStart;
+    private boolean covered;
     private final Map<Integer, Boolean> festivalRules = new HashMap<>();
     private final Set<Integer> festivalWaiting = new HashSet<>();
     private BufferedImage board;
@@ -70,6 +90,8 @@ public class BoardGamePanel extends JPanel {
                 String[] f = rows.get(i).replace("\"", "").split(",", -1);
                 positions.put(Integer.parseInt(f[0]),
                         new int[] {Integer.parseInt(f[1]), Integer.parseInt(f[2])});
+                routeTargets.put(Integer.parseInt(f[0]), f[5].isEmpty() ? new int[0]
+                    : java.util.Arrays.stream(f[5].split("\\|")).mapToInt(Integer::parseInt).toArray());
             }
             board = RenderBoardTiles.render(
                 Path.of("assets/board/board_arrows_clockwise.png"),
@@ -81,12 +103,88 @@ public class BoardGamePanel extends JPanel {
     }
 
     public void setPlayerTile(int playerId, int tileId) {
-        if (positions.containsKey(tileId)) players.put(playerId, tileId);
+        if (!positions.containsKey(tileId)) return;
+        Integer previous = players.put(playerId, tileId);
+        if (previous == null || covered || !isShowing()) {
+            displayedTiles.put(playerId, tileId);
+        } else if (previous != tileId) {
+            if (steps.isEmpty()) stepStart = System.nanoTime();
+            steps.addLast(new Step(playerId, previous, tileId));
+        }
+        updateMotionTimer();
         repaint();
+    }
+
+    public void setCharacter(int playerId, int character) {
+        characters.put(playerId, character);
+        repaint();
+    }
+
+    public void celebrate(int playerId) {
+        if (!players.containsKey(playerId)) return;
+        if (covered) deferredRewards.add(playerId);
+        else {
+            long now = System.nanoTime();
+            long landing = now;
+            int index = 0;
+            for (Step step : steps) {
+                index++;
+                if (step.player() == playerId) landing = Math.max(landing, stepStart + index * STEP_NS);
+            }
+            rewards.put(playerId, landing);
+        }
+        repaint();
+    }
+
+    public void setCovered(boolean covered) {
+        this.covered = covered;
+        if (covered) settleMotion();
+        else {
+            long now = System.nanoTime();
+            for (int id : deferredRewards) rewards.put(id, now);
+            deferredRewards.clear();
+        }
+        updateMotionTimer();
+    }
+
+    private void settleMotion() {
+        steps.clear();
+        rewards.clear();
+        deferredRewards.clear();
+        displayedTiles.clear();
+        displayedTiles.putAll(players);
+    }
+
+    private void advanceMotion(long now) {
+        while (!steps.isEmpty() && now - stepStart >= STEP_NS) {
+            Step step = steps.removeFirst();
+            displayedTiles.put(step.player(), step.to());
+            stepStart += STEP_NS;
+        }
+        rewards.values().removeIf(start -> now - start >= REWARD_NS);
+    }
+
+    private void updateMotionTimer() {
+        if (isShowing() && !covered && !players.isEmpty()) motionTimer.start();
+        else motionTimer.stop();
+    }
+
+    @Override public void removeNotify() {
+        motionTimer.stop();
+        settleMotion();
+        super.removeNotify();
     }
 
     public void removePlayer(int playerId) {
         players.remove(playerId);
+        displayedTiles.remove(playerId);
+        characters.remove(playerId);
+        rewards.remove(playerId);
+        deferredRewards.remove(playerId);
+        if (steps.removeIf(step -> step.player() == playerId)) {
+            settleMotion();
+        }
+        updateMotionTimer();
         if (focusedPlayerId != null && focusedPlayerId == playerId) focusedPlayerId = null;
         repaint();
     }
@@ -103,6 +201,10 @@ public class BoardGamePanel extends JPanel {
 
     public void clearGame() {
         players.clear();
+        characters.clear();
+        settleMotion();
+        covered = false;
+        updateMotionTimer();
         festivalRules.clear();
         festivalWaiting.clear();
         trophyTile = null;
@@ -186,7 +288,7 @@ public class BoardGamePanel extends JPanel {
             ? (int) Math.round(2048 / 1.7) : 2048;
         int sourceX = 0, sourceY = 0;
         if (sourceSide < 2048) {
-            int[] center = positions.get(players.get(focusedPlayerId));
+            int[] center = cameraCenter();
             sourceX = clamp(center[0] - sourceSide / 2, 0, 2048 - sourceSide);
             sourceY = clamp(center[1] - sourceSide / 2, 0, 2048 - sourceSide);
         }
@@ -194,6 +296,35 @@ public class BoardGamePanel extends JPanel {
             (getWidth() - side) / 2 + (int) Math.round((point[0] - sourceX) * side / (double) sourceSide),
             (getHeight() - side) / 2 + (int) Math.round((point[1] - sourceY) * side / (double) sourceSide)
         };
+    }
+
+    private int[] cameraCenter() {
+        Step moving = steps.peekFirst();
+        int followedPlayer = moving == null ? focusedPlayerId : moving.player();
+        double[] xy = worldFoot(followedPlayer, System.nanoTime());
+        return new int[] {(int) Math.round(xy[0]), (int) Math.round(xy[1])};
+    }
+
+    private double progress(long now) {
+        return Math.min(1, Math.max(0, (now - stepStart) / (double) STEP_NS));
+    }
+
+    private double[] worldFoot(int player, long now) {
+        int tile = displayedTiles.getOrDefault(player, players.get(player));
+        int[] a = positions.get(tile);
+        Step step = steps.peekFirst();
+        if (step == null || step.player() != player) return new double[] {a[0], a[1]};
+        a = positions.get(step.from());
+        int[] b = positions.get(step.to());
+        double t = Math.min(1, progress(now) / .80);
+        // Festival transfers and card teleports arrive as a single server MOVE without a route edge.
+        boolean onRoute = java.util.Arrays.stream(routeTargets.get(step.from())).anyMatch(to -> to == step.to());
+        if (!onRoute) {
+            int[] point = t < .5 ? a : b;
+            return new double[] {point[0], point[1]};
+        }
+        double eased = t * t * (3 - 2 * t);
+        return new double[] {a[0] + (b[0] - a[0]) * eased, a[1] + (b[1] - a[1]) * eased};
     }
 
     @Override protected void paintComponent(Graphics graphics) {
@@ -213,7 +344,7 @@ public class BoardGamePanel extends JPanel {
             ? (int) Math.round(2048 / 1.7) : 2048;
         int sourceX = 0, sourceY = 0;
         if (sourceSide < 2048) {
-            int[] center = positions.get(players.get(focusedPlayerId));
+            int[] center = cameraCenter();
             sourceX = clamp(center[0] - sourceSide / 2, 0, 2048 - sourceSide);
             sourceY = clamp(center[1] - sourceSide / 2, 0, 2048 - sourceSide);
         }
@@ -263,23 +394,10 @@ public class BoardGamePanel extends JPanel {
             int y = top + (int) Math.round((p[1] - 36 - sourceY) * scale);
             star(g, x, y, Math.max(10, side / 65));
         }
-        for (Map.Entry<Integer, Integer> entry : players.entrySet()) {
-            int id = entry.getKey();
-            int[] p = positions.get(entry.getValue());
-            int offsetX = id % 2 == 0 ? 18 : -18;
-            int offsetY = id <= 2 ? -18 : 18;
-            int x = left + (int) Math.round((p[0] + offsetX - sourceX) * scale);
-            int y = top + (int) Math.round((p[1] + offsetY - sourceY) * scale);
-            int radius = Math.max(10, side / 70);
-            g.setColor(Color.WHITE);
-            g.fillOval(x - radius - 2, y - radius - 2, radius * 2 + 4, radius * 2 + 4);
-            g.setColor(PLAYER_COLORS[(id - 1) % PLAYER_COLORS.length]);
-            g.fillOval(x - radius, y - radius, radius * 2, radius * 2);
-            g.setColor(Color.BLACK);
-            g.setFont(new Font("SansSerif", Font.BOLD, Math.max(11, radius)));
-            String label = Integer.toString(id);
-            g.drawString(label, x - g.getFontMetrics().stringWidth(label) / 2, y + 4);
-        }
+        Graphics2D pieces = (Graphics2D) g.create();
+        pieces.clipRect(left, top, side, side);
+        drawMascots(pieces, left, top, sourceX, sourceY, scale);
+        pieces.dispose();
         if (dieFace >= 1 && dieFace <= 6 && dieTile != null) {
             int[] point = tileOnScreen(dieTile);
             int size = Math.max(27, side / 16);
@@ -288,6 +406,82 @@ public class BoardGamePanel extends JPanel {
                 size, dieFace, dieProgress);
         }
         g.dispose();
+    }
+
+    private void drawMascots(Graphics2D g, int left, int top, int sourceX, int sourceY, double scale) {
+        long now = System.nanoTime();
+        double size = Math.max(24, Math.min(58, 104 * scale));
+        List<Integer> ids = players.keySet().stream().sorted().toList();
+        List<Foot> feet = new ArrayList<>();
+        Step moving = steps.peekFirst();
+        for (int id : ids) {
+            double[] point = worldFoot(id, now);
+            int tile = displayedTiles.getOrDefault(id, players.get(id));
+            List<Integer> group = ids.stream()
+                .filter(other -> displayedTiles.getOrDefault(other, players.get(other)) == tile).toList();
+            int slot = group.indexOf(id);
+            boolean centeredFront = group.size() == 3 && slot == 2;
+            double dx = group.size() == 1 || centeredFront ? 0 : (slot % 2 == 0 ? -1 : 1) * size * .31;
+            double dy = group.size() <= 2 ? 0 : (slot < 2 ? -1 : 1) * size * .19;
+            double idle = covered ? 0 : .8 + .8 * Math.sin(now / 340_000_000.0 + id);
+            double hop = idle;
+            double squash = 0;
+            if (moving != null && moving.player() == id) {
+                double t = progress(now);
+                hop = size * .32 * Math.sin(Math.PI * Math.min(1, t / .8));
+                if (t > .8) squash = .10 * Math.sin(Math.PI * (t - .8) / .2);
+                dx *= 1 - Math.sin(Math.PI * Math.min(1, t / .8));
+            }
+            double reward = rewards.containsKey(id) ? (now - rewards.get(id)) / (double) REWARD_NS : 0;
+            if (reward > 0 && reward < 1) hop += size * .36 * Math.sin(Math.PI * reward);
+            feet.add(new Foot(id, left + (point[0] - sourceX) * scale + dx,
+                top + (point[1] - sourceY) * scale + dy, hop, squash, reward));
+        }
+        feet.sort(Comparator.comparingDouble(Foot::y).thenComparingInt(Foot::player));
+        for (Foot foot : feet) drawGround(g, foot, size);
+        for (Foot foot : feet) drawMascot(g, foot, size);
+    }
+
+    private void drawGround(Graphics2D g, Foot foot, double size) {
+        int x = (int) Math.round(foot.x()), y = (int) Math.round(foot.y());
+        double lift = Math.min(1, foot.hop() / (size * .4));
+        int width = (int) (size * (.46 - .18 * lift));
+        int height = Math.max(4, width / 3);
+        g.setColor(new Color(20, 26, 40, (int) (105 - 67 * lift)));
+        g.fillOval(x - width / 2, y - height / 2, width, height);
+        if (Integer.valueOf(foot.player()).equals(focusedPlayerId)) {
+            int ring = (int) (size * .68);
+            g.setColor(PLAYER_COLORS[(foot.player() - 1) % PLAYER_COLORS.length]);
+            g.setStroke(new BasicStroke(2.4f));
+            g.drawOval(x - ring / 2, y - ring / 6, ring, ring / 3);
+        }
+    }
+
+    private void drawMascot(Graphics2D g, Foot foot, double size) {
+        int id = foot.player();
+        int x = (int) Math.round(foot.x());
+        int y = (int) Math.round(foot.y() - foot.hop());
+        Color color = PLAYER_COLORS[(id - 1) % PLAYER_COLORS.length];
+        if (!Mascots.draw(g, characters.getOrDefault(id, 0), x, y, size, size * .93, foot.squash())) {
+            g.setColor(color);
+            g.fillOval(x - 9, y - 18, 18, 18);
+            g.setColor(Color.WHITE);
+            g.drawString(Integer.toString(id), x - 4, y - 4);
+        }
+        if (Integer.valueOf(id).equals(focusedPlayerId)) {
+            int arrowY = y - (int) size - 5;
+            Polygon arrow = new Polygon(new int[] {x - 6, x + 6, x}, new int[] {arrowY - 8, arrowY - 8, arrowY}, 3);
+            g.setColor(color);
+            g.fillPolygon(arrow);
+            g.setColor(Color.WHITE);
+            g.setStroke(new BasicStroke(1.3f));
+            g.drawPolygon(arrow);
+        }
+        if (foot.reward() > 0 && foot.reward() < 1) {
+            int radius = Math.max(3, (int) (size * (.1 + .18 * foot.reward())));
+            star(g, x - (int) (size * .35), y - (int) (size * .65), radius);
+            star(g, x + (int) (size * .38), y - (int) (size * .38), radius / 2 + 2);
+        }
     }
 
     private static int clamp(int value, int minimum, int maximum) {

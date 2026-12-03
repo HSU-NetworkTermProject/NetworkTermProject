@@ -67,7 +67,13 @@ public class NetworkMiniGamePanel extends JPanel {
         this.playerName = playerName;
         this.onReturn = onReturn;
         setOpaque(true);
-        setBackground(new Color(245, 248, 252));
+        setBackground(Theme.CREAM);
+        setBorder(Theme.padding(12, 14, 12, 14));
+        title.setFont(Theme.TITLE);
+        title.setForeground(Theme.INK);
+        status.setFont(Theme.BOLD);
+        status.setForeground(Theme.INK);
+        buttons.setOpaque(false);
         setPreferredSize(new Dimension(560, gameId == 5 ? 500 : 340));
         setLayout(new BorderLayout(8, 8));
         title.setText("라운드 " + round + " 미니게임");
@@ -459,15 +465,27 @@ public class NetworkMiniGamePanel extends JPanel {
             + "명 완료, 기다리는 중...");
     }
 
-    public void showResults(String result) {
+    public void showResults(String heading, java.util.List<JLabel> results) {
         if (timer != null) timer.stop();
         if (rhythmAudio != null) rhythmAudio.stop();
         clearButtons();
-        status.setText("<html><div style='text-align:center'>" + result + "</div></html>");
-        button("보드로 돌아가기", () -> {
+        title.setText(heading);
+        BorderLayout layout = (BorderLayout) getLayout();
+        for (String slot : new String[] {BorderLayout.CENTER, BorderLayout.WEST}) {
+            java.awt.Component old = layout.getLayoutComponent(slot);
+            if (old != null) remove(old);
+        }
+        JPanel ranking = LobbyPresentation.card(new GridLayout(0, 1, 0, 2));
+        results.forEach(ranking::add);
+        add(new javax.swing.JScrollPane(ranking), BorderLayout.CENTER);
+        JButton back = new ActionButton("보드로 돌아가기");
+        back.addActionListener(event -> {
             stopGame();
             onReturn.run();
         });
+        buttons.add(back);
+        buttons.revalidate();
+        buttons.repaint();
     }
 
     public void stopGame() {
