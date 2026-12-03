@@ -1,0 +1,15 @@
+id,scenario,polarity,title,description,effectType,value
+1,GRADES,POSITIVE,장학금 선발,성적이 올라 장학금을 받았습니다,COIN,30
+2,GRADES,NEGATIVE,장학금 탈락,성적 조건을 충족하지 못해 장학금을 받지 못했습니다,COIN,-20
+3,PROFESSOR,POSITIVE,교수님 추천,교수님이 프로젝트 발표를 좋게 평가해 추천서를 써 주셨습니다,COIN,25
+4,PROFESSOR,NEGATIVE,과제 재제출,교수님이 과제의 오류를 지적해 다시 제출하게 됐습니다,COIN,-15
+5,TEAM_PROJECT,POSITIVE,팀플 발표 성공,팀원들과 역할을 나눠 발표를 성공적으로 마쳤습니다,COIN,20
+6,TEAM_PROJECT,NEGATIVE,팀플 긴급 수정,발표 직전 코드가 충돌해 밤새 수정했습니다,COIN,-15
+7,HACKATHON,POSITIVE,해커톤 수상,밤새 만든 앱으로 교내 해커톤에서 상을 받았습니다,COIN,30
+8,HACKATHON,NEGATIVE,해커톤 빌드 실패,제출 직전 빌드 오류가 나서 완성하지 못했습니다,COIN,-20
+9,LAB,POSITIVE,실습 코드 통과,작성한 코드가 모든 실습 테스트를 통과했습니다,COIN,15
+10,LAB,NEGATIVE,실습 환경 오류,개발 환경이 꼬여 실습 시간을 놓쳤습니다,COIN,-10
+11,FESTIVAL,SPECIAL,축제 부스 참가,학과 부스 운영에 참가해 축제 구역으로 이동합니다,MOVE_TO_FESTIVAL,30
+12,SCHOOL_BUS,POSITIVE,스쿨버스 탑승,스쿨버스를 타고 현재 트로피가 놓인 강의실로 이동합니다,MOVE_TO_TROPHY,0
+13,AIRPODS,NEGATIVE,에어팟을 두고 옴,에어팟을 두고 와서 급히 이어폰을 샀습니다,COIN,-20
+14,CLASSROOM_CHANGE,SPECIAL,강의실 위치 변경,트로피 전시 강의실이 바뀌어 트로피 위치가 변경됩니다,RELOCATE_TROPHY,0

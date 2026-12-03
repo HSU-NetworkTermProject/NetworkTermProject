@@ -36,6 +36,17 @@ public final class TrophyManager {
 
     public synchronized Integer activeTileId() { return activeTileId; }
 
+    /** Move the active trophy to a different eligible tile. */
+    public synchronized Integer relocate() {
+        if (candidates.size() < 2) return activeTileId;
+        Integer previous = activateIfNeeded();
+        int index = random.nextInt(candidates.size() - 1);
+        Integer next = candidates.get(index);
+        if (next.equals(previous)) next = candidates.get(candidates.size() - 1);
+        activeTileId = next;
+        return activeTileId;
+    }
+
     public synchronized void reset() { activeTileId = null; }
 
     /** Returns true only for the player who landed on the active trophy tile. */
