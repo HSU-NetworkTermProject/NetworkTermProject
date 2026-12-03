@@ -287,7 +287,8 @@ public class GameClient extends JFrame {
 
             String welcome = in.readUTF();
             if (!welcome.startsWith("WELCOME ")) {
-                SwingUtilities.invokeLater(() -> showMessage(welcome));
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+                    "방에 입장하지 못했습니다: " + welcome));
                 return;
             }
 
@@ -315,7 +316,8 @@ public class GameClient extends JFrame {
             }
         } catch (IOException e) {
             if (!leavingRoom) {
-                SwingUtilities.invokeLater(() -> messages.append("연결 오류: " + e.getMessage() + "\n"));
+                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+                    "연결 오류: " + e.getMessage()));
             }
         } finally {
             SwingUtilities.invokeLater(() -> {
@@ -358,7 +360,6 @@ public class GameClient extends JFrame {
                 nameField.setEnabled(true);
                 characterBox.setEnabled(true);
 
-                messages.append(leavingRoom ? "방에서 나왔습니다.\n" : "서버 연결 종료\n");
                 leavingRoom = false;
             });
         }
@@ -372,12 +373,20 @@ public class GameClient extends JFrame {
         try {
             socket.close();
         } catch (IOException e) {
-            messages.append("방 나가기 오류: " + e.getMessage() + "\n");
+            JOptionPane.showMessageDialog(this, "방 나가기 오류: " + e.getMessage());
         }
     }
 
     private void showMessage(String message) {
-        messages.append(message + "\n");
+        if (message.startsWith("CHAT ")) {
+            int endOfId = message.indexOf(' ', 5);
+            if (endOfId > 5) {
+                int id = Integer.parseInt(message.substring(5, endOfId));
+                messages.append(playerNames.getOrDefault(id, id + "번 플레이어") + ": "
+                    + message.substring(endOfId + 1) + "\n");
+                messages.setCaretPosition(messages.getDocument().getLength());
+            }
+        }
 
         if (message.startsWith("ACTION_TIMER "))
             timerArrivals.put(message, System.currentTimeMillis());
@@ -386,7 +395,6 @@ public class GameClient extends JFrame {
         if (rolling && isGameProgress(message)) pendingGameMessages.add(message);
         else updateGame(message);
 
-        messages.setCaretPosition(messages.getDocument().getLength());
     }
 
     private static boolean isGameProgress(String message) {
@@ -867,7 +875,7 @@ public class GameClient extends JFrame {
                 out.writeUTF(message);
                 out.flush();
             } catch (IOException e) {
-                messages.append("전송 오류: " + e.getMessage() + "\n");
+                JOptionPane.showMessageDialog(this, "전송 오류: " + e.getMessage());
             }
         }
     }
