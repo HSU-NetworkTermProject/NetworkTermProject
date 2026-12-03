@@ -15,6 +15,8 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.function.IntConsumer;
 import javax.swing.JPanel;
 
@@ -26,6 +28,8 @@ public class BoardGamePanel extends JPanel {
     };
     private final Map<Integer, int[]> positions = new HashMap<>();
     private final Map<Integer, Integer> players = new HashMap<>();
+    private final Map<Integer, Boolean> festivalRules = new HashMap<>();
+    private final Set<Integer> festivalWaiting = new HashSet<>();
     private BufferedImage board;
     private Integer trophyTile;
     private Integer focusedPlayerId;
@@ -99,6 +103,8 @@ public class BoardGamePanel extends JPanel {
 
     public void clearGame() {
         players.clear();
+        festivalRules.clear();
+        festivalWaiting.clear();
         trophyTile = null;
         focusedPlayerId = null;
         choiceTargets = new int[0];
@@ -155,6 +161,23 @@ public class BoardGamePanel extends JPanel {
 
     public void setChoiceAction(IntConsumer action) { choiceAction = action; }
 
+    public void showFestivalRule(int playerId, boolean odd) {
+        festivalRules.put(playerId, odd);
+        festivalWaiting.remove(playerId);
+        repaint();
+    }
+
+    public void festivalFailed(int playerId) {
+        festivalWaiting.add(playerId);
+        repaint();
+    }
+
+    public void clearFestivalRule(int playerId) {
+        festivalRules.remove(playerId);
+        festivalWaiting.remove(playerId);
+        repaint();
+    }
+
     private int[] tileOnScreen(int tileId) {
         int[] point = positions.get(tileId);
         if (point == null) return null;
@@ -200,10 +223,18 @@ public class BoardGamePanel extends JPanel {
 
         if (rollAvailable) {
             g.setColor(new Color(25, 35, 55, 215));
-            g.fillRoundRect(left + 12, top + 12, 225, 34, 14, 14);
+            g.fillRoundRect(left + 12, top + 12, 280, 34, 14, 14);
             g.setColor(Color.WHITE);
             g.setFont(new Font("SansSerif", Font.BOLD, 15));
-            g.drawString("보드를 클릭해 주사위 굴리기", left + 24, top + 35);
+            Boolean odd = festivalRules.get(focusedPlayerId);
+            g.drawString(odd == null ? "보드를 클릭해 주사위 굴리기"
+                : "축제 탈출: " + (odd ? "홀수" : "짝수") + "를 굴리세요", left + 24, top + 35);
+        } else if (focusedPlayerId != null && festivalWaiting.contains(focusedPlayerId)) {
+            g.setColor(new Color(25, 35, 55, 215));
+            g.fillRoundRect(left + 12, top + 12, 280, 34, 14, 14);
+            g.setColor(Color.WHITE);
+            g.setFont(new Font("SansSerif", Font.BOLD, 15));
+            g.drawString("축제 탈출 실패 · 다음 턴 자동 복귀", left + 24, top + 35);
         }
 
         for (int i = 0; i < choiceTargets.length; i++) {

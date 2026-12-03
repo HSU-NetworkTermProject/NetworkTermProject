@@ -10,6 +10,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.Socket;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -71,6 +72,8 @@ public class GameClient extends JFrame {
     private int hostId;
     private boolean gameStarted;
     private NetworkMiniGamePanel miniGamePanel;
+    private EventCardPanel eventPanel;
+    private EventDeck events;
     private boolean suppressCharacterEvents;
     private final Map<Integer, Integer> chosenCharacters = new HashMap<>();
     private final Map<Integer, String> playerNames = new HashMap<>();
@@ -88,6 +91,12 @@ public class GameClient extends JFrame {
     }
 
     private GameClient() {
+        try {
+            events = new EventDeck(Path.of("assets/board/event_cards.csv"),
+                Path.of("assets/board/board_tiles_preset.csv"));
+        } catch (Exception error) {
+            System.err.println("Event cards load failed: " + error.getMessage());
+        }
         setTitle("공강파티 클라이언트");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setLayout(new BorderLayout());
@@ -159,6 +168,14 @@ public class GameClient extends JFrame {
                     int height = Math.min(miniGamePanel.getPreferredSize().height,
                         gameArea.getHeight() - 24);
                     miniGamePanel.setBounds((gameArea.getWidth() - width) / 2,
+                        (gameArea.getHeight() - height) / 2, width, height);
+                }
+                if (eventPanel != null && eventPanel.getParent() == gameArea) {
+                    int width = Math.min(eventPanel.getPreferredSize().width,
+                        gameArea.getWidth() - 24);
+                    int height = Math.min(eventPanel.getPreferredSize().height,
+                        gameArea.getHeight() - 24);
+                    eventPanel.setBounds((gameArea.getWidth() - width) / 2,
                         (gameArea.getHeight() - height) / 2, width, height);
                 }
             }
@@ -291,6 +308,7 @@ public class GameClient extends JFrame {
                 hostId = 0;
                 gameStarted = false;
                 hideMiniGame();
+                hideEvent();
                 topLayout.show(topCards, "entrance");
                 viewLayout.show(viewCards, "lobby");
                 lobbyTitle.setText("방을 만들거나 참가하세요.");
@@ -355,7 +373,9 @@ public class GameClient extends JFrame {
         return message.startsWith("MOVE ") || message.startsWith("CHOICE ")
             || message.startsWith("TURN ") || message.startsWith("TROPHY ")
             || message.startsWith("TROPHY_OFFER ") || message.startsWith("STATUS ")
-            || message.startsWith("MINIGAME ") || message.startsWith("END ")
+            || message.startsWith("MINIGAME ") || message.startsWith("EVENT ")
+            || message.startsWith("EVENT_DONE ") || message.startsWith("FESTIVAL_")
+            || message.startsWith("END ")
             || message.startsWith("STOP ");
     }
 
@@ -372,6 +392,13 @@ public class GameClient extends JFrame {
         miniGamePanel.stopGame();
         gameArea.remove(miniGamePanel);
         miniGamePanel = null;
+        gameArea.repaint();
+    }
+
+    private void hideEvent() {
+        if (eventPanel == null) return;
+        gameArea.remove(eventPanel);
+        eventPanel = null;
         gameArea.repaint();
     }
 
@@ -517,6 +544,38 @@ public class GameClient extends JFrame {
 
     // 턴 안내와 게임 종료 메시지에 따라 조작 가능 여부를 바꾼다.
     private void updateGame(String message) {
+        if (message.startsWith("EVENT ")) {
+            String[] parts = message.split(" ");
+            int playerId = Integer.parseInt(parts[1]);
+            EventDeck.Card card = events == null ? null : events.get(Integer.parseInt(parts[2]));
+            if (card == null) card = new EventDeck.Card(Integer.parseInt(parts[2]),
+                "이벤트", "이벤트 카드를 확인하세요.", "", 0);
+            hideEvent();
+            boardPanel.setRollAvailable(false);
+            eventPanel = new EventCardPanel(card,
+                playerNames.getOrDefault(playerId, playerId + "번 플레이어"),
+                playerId == myId, () -> send("EVENT_ACK"));
+            gameArea.add(eventPanel, JLayeredPane.POPUP_LAYER);
+            int width = Math.min(eventPanel.getPreferredSize().width, gameArea.getWidth() - 24);
+            int height = Math.min(eventPanel.getPreferredSize().height, gameArea.getHeight() - 24);
+            eventPanel.setBounds((gameArea.getWidth() - width) / 2,
+                (gameArea.getHeight() - height) / 2, width, height);
+            gameArea.repaint();
+        }
+        if (message.startsWith("EVENT_DONE ")) hideEvent();
+        if (message.startsWith("FESTIVAL_RULE ")) {
+            String[] parts = message.split(" ");
+            boardPanel.showFestivalRule(Integer.parseInt(parts[1]), parts[2].equals("ODD"));
+        }
+        if (message.startsWith("FESTIVAL_FAIL ")) {
+            boardPanel.festivalFailed(Integer.parseInt(message.substring(14)));
+        }
+        if (message.startsWith("FESTIVAL_ESCAPE ")) {
+            boardPanel.clearFestivalRule(Integer.parseInt(message.substring(16)));
+        }
+        if (message.startsWith("FESTIVAL_RETURN ")) {
+            boardPanel.clearFestivalRule(Integer.parseInt(message.substring(16)));
+        }
         if (message.startsWith("ROLL ")) {
             String[] parts = message.split(" ");
             animateRoll(Integer.parseInt(parts[2]));
@@ -659,6 +718,7 @@ public class GameClient extends JFrame {
 
         if (message.startsWith("END ")) {
             hideMiniGame();
+            hideEvent();
             stopRollAnimation();
             gameStarted = false;
             readyPlayers.clear();
@@ -671,6 +731,7 @@ public class GameClient extends JFrame {
 
         if (message.startsWith("STOP ")) {
             hideMiniGame();
+            hideEvent();
             stopRollAnimation();
             gameStarted = false;
             readyPlayers.clear();

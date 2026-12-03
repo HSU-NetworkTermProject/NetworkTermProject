@@ -52,6 +52,7 @@ public class GameServer {
     private long miniStartNanos;
     private BoardRouteMap board;
     private TrophyManager trophies;
+    private EventDeck events;
     private Player hostPlayer;
 
     public static void main(String[] args) throws IOException {
@@ -99,6 +100,8 @@ public class GameServer {
         try {
             board = new BoardRouteMap(Path.of("assets/board/board_tiles_measured.csv"));
             trophies = new TrophyManager(Path.of("assets/board/board_tiles_preset.csv"), random);
+            events = new EventDeck(Path.of("assets/board/event_cards.csv"),
+                Path.of("assets/board/board_tiles_preset.csv"));
         } catch (Exception e) {
             throw new IOException("보드 설정을 읽지 못했습니다: " + e.getMessage(), e);
         }
@@ -232,6 +235,9 @@ public class GameServer {
             case "RPS_CHOICE":
                 chooseRps(player, value);
                 break;
+            case "EVENT_ACK":
+                acknowledgeEvent(player);
+                break;
             default:
                 player.send("ERROR UNKNOWN_COMMAND");
         }
@@ -311,24 +317,39 @@ public class GameServer {
             participant.pendingTrophyOffer = false;
             participant.coins = STARTING_COINS;
             participant.trophyCount = 0;
+            participant.pendingEvent = null;
+            participant.festivalState = 0;
             broadcast("MOVE " + participant.id + " 0");
             broadcast("STATUS " + participant.id + " " + participant.coins
                 + " " + participant.trophyCount);
         }
         Integer trophy = trophies.activateIfNeeded();
         broadcast("TROPHY " + (trophy == null ? "NONE" : trophy));
-        broadcast("TURN " + round + " " + players.get(turn).id);
+        announceTurn();
     }
 
     private void roll(Player player) {
         if (!started || miniGameId != 0 || players.get(turn) != player || player.pendingSteps > 0
-                || player.pendingTrophyOffer) {
+                || player.pendingTrophyOffer || player.pendingEvent != null) {
             player.send("ERROR NOT_YOUR_TURN");
             return;
         }
 
         int dice = random.nextInt(6) + 1;
         broadcast("ROLL " + player.id + " " + dice);
+        if (player.festivalState == 1) {
+            if ((dice % 2 == 1) == player.festivalOdd) {
+                player.festivalState = 0;
+                player.tileId = player.festivalReturnTile;
+                broadcast("FESTIVAL_ESCAPE " + player.id);
+                broadcast("MOVE " + player.id + " " + player.tileId);
+            } else {
+                player.festivalState = 2;
+                broadcast("FESTIVAL_FAIL " + player.id);
+            }
+            finishTurn();
+            return;
+        }
         player.pendingSteps = dice;
         advance(player);
     }
@@ -371,6 +392,16 @@ public class GameServer {
             broadcast("MOVE " + player.id + " " + player.tileId);
         }
 
+        if (events.isEventTile(player.tileId)) {
+            player.pendingEvent = events.draw(random);
+            broadcast("EVENT " + player.id + " " + player.pendingEvent.id());
+            return;
+        }
+
+        offerTrophyOrFinish(player);
+    }
+
+    private void offerTrophyOrFinish(Player player) {
         Integer activeTrophy = trophies.activeTileId();
         if (activeTrophy != null && activeTrophy == player.tileId) {
             player.pendingTrophyOffer = true;
@@ -380,6 +411,48 @@ public class GameServer {
         }
 
         finishTurn();
+    }
+
+    private void acknowledgeEvent(Player player) {
+        if (!started || miniGameId != 0 || players.get(turn) != player || player.pendingEvent == null) {
+            player.send("ERROR INVALID_EVENT_ACK");
+            return;
+        }
+        EventDeck.Card card = player.pendingEvent;
+        player.pendingEvent = null;
+        boolean movedToTrophy = false;
+        switch (card.effect()) {
+            case "COIN":
+                player.coins = Math.max(0, player.coins + card.value());
+                broadcast("STATUS " + player.id + " " + player.coins + " " + player.trophyCount);
+                break;
+            case "MOVE_TO_FESTIVAL":
+                player.festivalReturnTile = player.tileId;
+                player.festivalOdd = random.nextBoolean();
+                player.festivalState = 1;
+                player.tileId = card.value();
+                broadcast("MOVE " + player.id + " " + player.tileId);
+                broadcast("FESTIVAL_RULE " + player.id + " "
+                    + (player.festivalOdd ? "ODD" : "EVEN"));
+                break;
+            case "MOVE_TO_TROPHY":
+                Integer target = trophies.activateIfNeeded();
+                if (target != null) {
+                    player.tileId = target;
+                    broadcast("MOVE " + player.id + " " + target);
+                    movedToTrophy = true;
+                }
+                break;
+            case "RELOCATE_TROPHY":
+                Integer relocated = trophies.relocate();
+                broadcast("TROPHY " + (relocated == null ? "NONE" : relocated));
+                break;
+            default:
+                throw new IllegalStateException("Unknown event effect: " + card.effect());
+        }
+        broadcast("EVENT_DONE " + player.id);
+        if (movedToTrophy) offerTrophyOrFinish(player);
+        else finishTurn();
     }
 
     private void buyTrophy(Player player, String value) {
@@ -417,7 +490,20 @@ public class GameServer {
             if (miniGameId == 2) beginRps();
             return;
         }
-        broadcast("TURN " + round + " " + players.get(turn).id);
+        announceTurn();
+    }
+
+    private void announceTurn() {
+        Player current = players.get(turn);
+        if (current.festivalState == 2) {
+            current.festivalState = 0;
+            current.tileId = current.festivalReturnTile;
+            broadcast("FESTIVAL_RETURN " + current.id);
+            broadcast("MOVE " + current.id + " " + current.tileId);
+            finishTurn();
+            return;
+        }
+        broadcast("TURN " + round + " " + current.id);
     }
 
     private void submitMiniGame(Player player, String value) {
@@ -597,7 +683,7 @@ public class GameServer {
             }
             broadcast(ending.toString());
         } else {
-            broadcast("TURN " + round + " " + players.get(turn).id);
+            announceTurn();
         }
     }
 
@@ -618,6 +704,10 @@ public class GameServer {
         int coins;
         int trophyCount;
         boolean pendingTrophyOffer;
+        EventDeck.Card pendingEvent;
+        int festivalState; // 0: normal, 1: roll for escape, 2: return next turn
+        int festivalReturnTile;
+        boolean festivalOdd;
 
         Player(Socket socket) throws IOException {
             super("client-service");
