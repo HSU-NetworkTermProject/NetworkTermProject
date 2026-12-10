@@ -103,11 +103,14 @@ public class NetworkGameFlowCheck {
             gui = (JFrame) edt(() -> {
                 JFrame frame = (JFrame) constructor.newInstance();
                 frame.setTitle("자동 4인 통합 테스트");
+                frame.setSize(1280, 720);
                 ((JTextField) field(type, "nameField").get(frame)).setText("Tester");
                 ((JTextField) field(type, "roomCodeField").get(frame)).setText(code);
                 ((JTextField) field(type, "portField").get(frame)).setText("5001");
                 frame.setVisible(true);
-                ((JButton) field(type, "joinButton").get(frame)).doClick();
+                JButton join = (JButton) field(type, "joinButton").get(frame);
+                join.doClick(); // 방 코드 입력 영역 열기
+                join.doClick(); // 입력한 코드로 참가
                 return frame;
             });
             JFrame frame = gui;
@@ -181,6 +184,9 @@ public class NetworkGameFlowCheck {
             waitFor(() -> edt(() -> field(type, "miniGamePanel").get(frame)) != null, "mini game panel");
             NetworkMiniGamePanel mini = (NetworkMiniGamePanel) edt(() -> field(type, "miniGamePanel").get(frame));
             if (mini.getParent() != area) throw new AssertionError("Mini game opened outside board");
+            if (!(boolean) edt(() -> mini.getWidth() >= mini.getPreferredSize().width
+                && mini.getHeight() >= mini.getPreferredSize().height))
+                throw new AssertionError("Mini game clipped at 1280×720");
             for (Window window : Window.getWindows()) {
                 if (window instanceof JFrame && window != frame && window.isVisible())
                     throw new AssertionError("Unexpected separate game window");

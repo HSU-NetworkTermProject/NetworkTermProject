@@ -51,7 +51,7 @@ public class GameClient extends JFrame {
     private final JLayeredPane gameArea = new JLayeredPane();
     private final JProgressBar actionBar = new JProgressBar(0, 1000);
     private final JTextField chatField = new JTextField(32);
-    private final JButton chatButton = new JButton("보내기");
+    private final JButton chatButton = new ActionButton("보내기");
     private final CardLayout topLayout = new CardLayout();
     private final JPanel topCards = new JPanel(topLayout);
     private final CardLayout screenLayout = new CardLayout();
@@ -61,7 +61,12 @@ public class GameClient extends JFrame {
     private final JLabel lobbyTitle = LobbyPresentation.label("4인 대기실", Theme.TITLE);
     private final JPanel lobbyPlayers = new JPanel(new java.awt.GridLayout(4, 1, 0, 8));
     private final JLabel playerCount = LobbyPresentation.label("참가자 0 / 4", Theme.BOLD);
-    private final JLabel roomLabel = new JLabel("방 코드 확인 중");
+    private final JLabel roomLabel = LobbyPresentation.label("방 코드 확인 중", Theme.TITLE);
+    private final JButton copyRoomButton = new ActionButton("코드 복사", Theme.BACKGROUND, Theme.INK);
+    private final JLabel lobbyHint = LobbyPresentation.label("캐릭터를 선택하세요.", Theme.BOLD);
+    private final JLabel turnLabel = LobbyPresentation.label("차례 확인 중", Theme.TITLE);
+    private final JLabel entranceStatus = LobbyPresentation.label(" ", Theme.BODY);
+    private String activeRoomCode = "";
     private final JLabel walletLabel = new JLabel("코인: - / 트로피: -");
     private final JLabel endingWinner = new JLabel("", JLabel.CENTER);
     private final JPanel endingRanks = new JPanel(new java.awt.GridLayout(0, 1, 0, 6));
@@ -155,6 +160,17 @@ public class GameClient extends JFrame {
         JPanel lobby = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
         lobby.setBackground(Theme.CREAM);
         lobby.add(roomLabel);
+        lobby.add(copyRoomButton);
+        copyRoomButton.setEnabled(false);
+        copyRoomButton.addActionListener(event -> {
+            try {
+                java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(
+                    new java.awt.datatransfer.StringSelection(activeRoomCode), null);
+                copyRoomButton.setText("복사 완료");
+            } catch (IllegalStateException busy) {
+                copyRoomButton.setText("다시 복사");
+            }
+        });
         lobby.add(new JLabel("캐릭터"));
         lobby.add(characterBox);
         lobby.add(readyButton);
@@ -176,6 +192,7 @@ public class GameClient extends JFrame {
         messages.setWrapStyleWord(true);
         JPanel lobbyView = LobbyPresentation.background();
         lobbyView.add(lobbyTitle, BorderLayout.NORTH);
+        lobbyView.add(lobbyHint, BorderLayout.SOUTH);
         JPanel roster = LobbyPresentation.card(new BorderLayout(0, 10));
         lobbyPlayers.setOpaque(false);
         roster.add(playerCount, BorderLayout.NORTH);
@@ -241,9 +258,15 @@ public class GameClient extends JFrame {
                         (gameArea.getHeight() - 180) / 2, 440, 180);
             }
         });
-        viewCards.add(gameArea, "game");
+        JPanel gameView = new JPanel(new BorderLayout());
+        turnLabel.setHorizontalAlignment(JLabel.CENTER);
+        turnLabel.putClientProperty("html.disable", true);
+        turnLabel.setBorder(Theme.padding(5, 8, 5, 8));
+        gameView.add(turnLabel, BorderLayout.NORTH);
+        gameView.add(gameArea, BorderLayout.CENTER);
+        viewCards.add(gameView, "game");
         JPanel chat = LobbyPresentation.card(new BorderLayout(0, 8));
-        chat.setPreferredSize(new Dimension(255, 0));
+        chat.setPreferredSize(new Dimension(275, 0));
         JPanel chatHeader = new JPanel(new BorderLayout(0, 8));
         chatHeader.setOpaque(false);
         inGamePlayers.setOpaque(false);
@@ -271,18 +294,61 @@ public class GameClient extends JFrame {
         field.fill = java.awt.GridBagConstraints.HORIZONTAL;
         field.insets = new java.awt.Insets(4, 4, 4, 4);
         form.add(LobbyPresentation.label("메인 로비", Theme.TITLE), field);
-        String[] captions = {"서버 주소", "포트", "플레이어 이름", "3자리 방 코드 (참가할 때)"};
-        JTextField[] inputs = {hostField, portField, nameField, roomCodeField};
+        String[] captions = {"플레이어 이름", "서버 주소", "포트"};
+        JTextField[] inputs = {nameField, hostField, portField};
+        JPanel advanced = new JPanel(new java.awt.GridLayout(0, 1, 0, 4));
+        advanced.setOpaque(false);
         for (int i = 0; i < inputs.length; i++) {
-            field.gridy++;
-            form.add(LobbyPresentation.label(captions[i], Theme.BOLD), field);
-            field.gridy++;
-            form.add(inputs[i], field);
+            JLabel caption = LobbyPresentation.label(captions[i], Theme.BOLD);
+            caption.setLabelFor(inputs[i]);
+            if (i == 0) {
+                field.gridy++;
+                form.add(caption, field);
+                field.gridy++;
+                form.add(inputs[i], field);
+            } else {
+                advanced.add(caption);
+                advanced.add(inputs[i]);
+            }
         }
         field.gridy++;
         form.add(createButton, field);
         field.gridy++;
+        JLabel codeCaption = LobbyPresentation.label("3자리 방 코드", Theme.BOLD);
+        codeCaption.setLabelFor(roomCodeField);
+        JPanel joinFields = new JPanel(new java.awt.GridLayout(0, 1, 0, 4));
+        joinFields.setOpaque(false);
+        joinFields.add(codeCaption);
+        joinFields.add(roomCodeField);
+        joinFields.setVisible(false);
+        form.add(joinFields, field);
+        field.gridy++;
         form.add(joinButton, field);
+        joinButton.addActionListener(event -> {
+            if (joinFields.isVisible()) {
+                connect(false);
+            } else {
+                joinFields.setVisible(true);
+                form.revalidate();
+                roomCodeField.requestFocusInWindow();
+            }
+        });
+        roomCodeField.addActionListener(event -> {
+            if (joinButton.isEnabled()) connect(false);
+        });
+        field.gridy++;
+        entranceStatus.setForeground(Theme.RED.darker());
+        form.add(entranceStatus, field);
+        field.gridy++;
+        javax.swing.JToggleButton advancedToggle = new javax.swing.JToggleButton("고급 설정");
+        advanced.setVisible(false);
+        advancedToggle.addActionListener(event -> {
+            advanced.setVisible(advancedToggle.isSelected());
+            form.revalidate();
+        });
+        form.add(advancedToggle, field);
+        field.gridy++;
+        form.add(advanced, field);
         form.setPreferredSize(new Dimension(300, 375));
         entrance.add(form, BorderLayout.EAST);
         screens.add(entrance, "entrance");
@@ -296,7 +362,6 @@ public class GameClient extends JFrame {
         chatButton.setEnabled(false);
 
         createButton.addActionListener(e -> connect(true));
-        joinButton.addActionListener(e -> connect(false));
         characterBox.setRenderer((list, value, index, selected, focused) -> {
             JLabel label = (JLabel) new DefaultListCellRenderer()
                 .getListCellRendererComponent(list, value, index, selected, focused);
@@ -333,6 +398,7 @@ public class GameClient extends JFrame {
 
         Dimension available = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
             .getMaximumWindowBounds().getSize();
+        setMinimumSize(new Dimension(Math.min(1040, available.width), Math.min(700, available.height)));
         setSize(Math.min(1440, available.width), Math.min(900, available.height));
         setLocationRelativeTo(null);
     }
@@ -347,15 +413,19 @@ public class GameClient extends JFrame {
             port = Integer.parseInt(portField.getText().trim());
             if (port < 1 || port > 65535) throw new NumberFormatException();
         } catch (NumberFormatException e) {
-            JOptionPane.showMessageDialog(this, "포트는 1~65535 사이의 숫자로 입력하세요.");
+            entranceStatus.setText("고급 설정에서 포트를 확인하세요.");
             return;
         }
 
-        if (host.isEmpty() || (!createRoom && !roomCode.matches("[1-9]\\d{2}")) || name.isEmpty() || name.matches(".*\\s.*")) {
-            JOptionPane.showMessageDialog(this, "서버 주소와 공백 없는 이름을 입력하세요. 방 참가에는 3자리 코드도 필요합니다.");
+        String error = name.isEmpty() || name.matches(".*\\s.*") ? "공백 없는 이름을 입력하세요."
+            : host.isEmpty() ? "고급 설정에서 서버 주소를 입력하세요."
+            : !createRoom && !roomCode.matches("[1-9]\\d{2}") ? "3자리 방 코드를 확인하세요." : null;
+        if (error != null) {
+            entranceStatus.setText(error);
             return;
         }
 
+        entranceStatus.setText(" ");
         createButton.setEnabled(false);
         joinButton.setEnabled(false);
         leavingRoom = false;
@@ -371,8 +441,7 @@ public class GameClient extends JFrame {
 
             String welcome = in.readUTF();
             if (!welcome.startsWith("WELCOME ")) {
-                SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
-                    "방에 입장하지 못했습니다: " + welcome));
+                SwingUtilities.invokeLater(() -> entranceStatus.setText("입장 실패. 방 코드나 방 상태를 확인하세요."));
                 return;
             }
 
@@ -387,7 +456,7 @@ public class GameClient extends JFrame {
                 portField.setEnabled(false);
                 roomCodeField.setEnabled(false);
                 nameField.setEnabled(false);
-                roomLabel.setText(createRoom ? "방 코드 발급 중" : "방 코드: " + roomCode);
+                updateRoomCode(createRoom ? "" : roomCode);
                 topLayout.show(topCards, "lobby");
                 topCards.setVisible(true);
                 screenLayout.show(screens, "connected");
@@ -402,7 +471,7 @@ public class GameClient extends JFrame {
         } catch (IOException e) {
             SwingUtilities.invokeLater(() -> {
                 if (isDisplayable() && !leavingRoom)
-                    JOptionPane.showMessageDialog(this, "연결 오류: " + e.getMessage());
+                    entranceStatus.setText("연결이 끊겼습니다. 서버 설정을 확인하세요.");
             });
         } finally {
             SwingUtilities.invokeLater(() -> {
@@ -711,7 +780,7 @@ public class GameClient extends JFrame {
 
         if (message.startsWith("ROOM ")) {
             roomCodeField.setText(message.substring(5));
-            roomLabel.setText("방 코드: " + message.substring(5));
+            updateRoomCode(message.substring(5));
         }
 
         if (message.startsWith("CHAR " + myId + " ")) readyButton.setEnabled(true);
@@ -737,14 +806,25 @@ public class GameClient extends JFrame {
         if (gameStarted) {
             for (int id : joinedPlayers.stream().sorted().toList()) {
                 int[] balance = balances.get(id);
-                String text = playerNames.getOrDefault(id, id + "번 플레이어");
-                if (balance != null) text += "  ·  " + balance[0] + "코인 / 트로피 " + balance[1];
-                inGamePlayers.add(LobbyPresentation.mascotLine(text,
-                    chosenCharacters.getOrDefault(id, 0), 28));
+                JPanel card = LobbyPresentation.card(new BorderLayout(0, 2));
+                card.setBorder(Theme.padding(4, 8, 4, 8));
+                card.add(LobbyPresentation.mascotLine(
+                    playerNames.getOrDefault(id, id + "번 플레이어") + (id == myId ? " (나)" : ""),
+                    chosenCharacters.getOrDefault(id, 0), 24), BorderLayout.CENTER);
+                card.add(LobbyPresentation.label(balance == null ? "코인 –  ·  트로피 –"
+                    : "코인 " + balance[0] + "  ·  트로피 " + balance[1], Theme.SMALL), BorderLayout.SOUTH);
+                inGamePlayers.add(card);
             }
         }
         inGamePlayers.revalidate();
         inGamePlayers.repaint();
+    }
+
+    private void updateRoomCode(String code) {
+        activeRoomCode = code;
+        roomLabel.setText(code.isEmpty() ? "방 코드 발급 중" : "방 코드 " + code);
+        copyRoomButton.setEnabled(!code.isEmpty());
+        copyRoomButton.setText("코드 복사");
     }
 
     private void refreshLobby() {
@@ -754,15 +834,21 @@ public class GameClient extends JFrame {
         startButton.setVisible(host && !gameStarted);
         startButton.setEnabled(host && !gameStarted && joinedPlayers.size() == 4
             && readyPlayers.containsAll(joinedPlayers));
+        lobbyHint.setText(!readyPlayers.contains(myId)
+            ? (confirmedCharacter == 0 ? "캐릭터를 선택하세요." : "준비하기를 눌러 주세요.")
+            : joinedPlayers.size() < 4 ? "참가자 4명이 모이면 게임을 시작할 수 있어요."
+            : !readyPlayers.containsAll(joinedPlayers) ? "다른 참가자가 준비 중이에요."
+            : host ? "모두 준비됐어요. 게임을 시작하세요." : "방장이 게임을 시작할 때까지 기다려 주세요.");
     }
 
     private void refreshPlayerCards() {
         lobbyPlayers.removeAll();
-        playerCount.setText("참가자 " + joinedPlayers.size() + " / 4");
+        playerCount.setText("참가 " + joinedPlayers.size() + " / 4  ·  준비 완료 "
+            + joinedPlayers.stream().filter(readyPlayers::contains).count() + " / 4");
         for (int id = 1; id <= 4; id++) {
             String name = joinedPlayers.contains(id) ? playerNames.getOrDefault(id, "이름 확인 중") : null;
             lobbyPlayers.add(LobbyPresentation.playerCard(id, name, chosenCharacters.getOrDefault(id, 0),
-                id == hostId, readyPlayers.contains(id)));
+                id == hostId, readyPlayers.contains(id), id == myId));
         }
         lobbyPlayers.revalidate();
         lobbyPlayers.repaint();
@@ -926,6 +1012,9 @@ public class GameClient extends JFrame {
             hideTrophyOffer();
             String[] parts = message.split(" ");
             int currentPlayerId = Integer.parseInt(parts[2]);
+            String player = playerNames.getOrDefault(currentPlayerId, currentPlayerId + "번 플레이어");
+            turnLabel.setText("라운드 " + parts[1] + " / 10  ·  "
+                + (currentPlayerId == myId ? "내 차례" : player + " 차례"));
             boardPanel.focusPlayer(currentPlayerId);
             boardPanel.hideDie();
             boardPanel.setRollAvailable(currentPlayerId == myId);
@@ -933,6 +1022,7 @@ public class GameClient extends JFrame {
 
         if (message.startsWith("START ")) {
             gameStarted = true;
+            turnLabel.setText("차례 확인 중");
             balances.clear();
             boardPanel.clearGame();
             chosenCharacters.forEach(boardPanel::setCharacter);
