@@ -441,7 +441,13 @@ public class GameClient extends JFrame {
 
             String welcome = in.readUTF();
             if (!welcome.startsWith("WELCOME ")) {
-                SwingUtilities.invokeLater(() -> entranceStatus.setText("입장 실패. 방 코드나 방 상태를 확인하세요."));
+                String reason = switch (welcome) {
+                    case "ERROR INVALID_ROOM" -> "일치하는 방이 없습니다. 방 코드를 확인하세요.";
+                    case "ERROR ROOM_FULL" -> "참가 인원이 가득 찼거나 이미 게임 중인 방입니다.";
+                    case "ERROR ROOM_EXISTS" -> "서버에 이미 방이 있습니다. 방 코드로 참가하세요.";
+                    default -> "입장하지 못했습니다. 방 상태를 확인하세요.";
+                };
+                SwingUtilities.invokeLater(() -> entranceStatus.setText(reason));
                 return;
             }
 
