@@ -66,6 +66,8 @@ public class GameClient extends JFrame {
     private final JLabel lobbyHint = LobbyPresentation.label("캐릭터를 선택하세요.", Theme.BOLD);
     private String interruptedGameNotice = "";
     private final JLabel turnLabel = LobbyPresentation.label("차례 확인 중", Theme.TITLE);
+    private final JButton mapButton = new ActionButton("전체 맵");
+    private boolean overviewOpen;
     private final JLabel entranceStatus = LobbyPresentation.label(" ", Theme.BODY);
     private String activeRoomCode = "";
     private final JLabel walletLabel = new JLabel("코인: - / 트로피: -");
@@ -263,7 +265,11 @@ public class GameClient extends JFrame {
         turnLabel.setHorizontalAlignment(JLabel.CENTER);
         turnLabel.putClientProperty("html.disable", true);
         turnLabel.setBorder(Theme.padding(5, 8, 5, 8));
-        gameView.add(turnLabel, BorderLayout.NORTH);
+        JPanel gameHeader = new JPanel(new BorderLayout());
+        gameHeader.add(turnLabel, BorderLayout.CENTER);
+        gameHeader.add(mapButton, BorderLayout.EAST);
+        mapButton.addActionListener(e -> setOverview(!overviewOpen));
+        gameView.add(gameHeader, BorderLayout.NORTH);
         gameView.add(gameArea, BorderLayout.CENTER);
         viewCards.add(gameView, "game");
         JPanel chat = LobbyPresentation.card(new BorderLayout(0, 8));
@@ -404,6 +410,13 @@ public class GameClient extends JFrame {
         setLocationRelativeTo(null);
     }
 
+    private void setOverview(boolean open) {
+        overviewOpen = open;
+        boardPanel.setOverview(open, myId);
+        gameArea.setLayer(boardPanel, open ? JLayeredPane.POPUP_LAYER + 1 : JLayeredPane.DEFAULT_LAYER);
+        mapButton.setText(open ? "턴 화면으로" : "전체 맵");
+    }
+
     private void connect(boolean createRoom) {
         String host = hostField.getText().trim();
         String roomCode = roomCodeField.getText().trim();
@@ -497,6 +510,7 @@ public class GameClient extends JFrame {
                 viewLayout.show(viewCards, "lobby");
 
                 lastCharacterChoice = 0;
+                interruptedGameNotice = "";
                 confirmedCharacter = 0;
                 chosenCharacters.clear();
                 playerNames.clear();
@@ -510,7 +524,6 @@ public class GameClient extends JFrame {
                 suppressCharacterEvents = true;
                 characterBox.setSelectedIndex(0);
                 suppressCharacterEvents = false;
-                interruptedGameNotice = "";
 
                 createButton.setEnabled(true);
                 joinButton.setEnabled(true);
@@ -777,6 +790,10 @@ public class GameClient extends JFrame {
 
         if (message.startsWith("LEAVE ")) {
             int playerId = Integer.parseInt(message.substring(6));
+            if (gameStarted && interruptedGameNotice.isEmpty()) {
+                String name = playerNames.getOrDefault(playerId, playerId + "번 플레이어");
+                interruptedGameNotice = name + "님이 나가 게임이 중단되었습니다. ";
+            }
             chosenCharacters.remove(playerId);
             playerNames.remove(playerId);
             joinedPlayers.remove(playerId);
@@ -790,10 +807,6 @@ public class GameClient extends JFrame {
             roomCodeField.setText(message.substring(5));
             updateRoomCode(message.substring(5));
         }
-            if (gameStarted && interruptedGameNotice.isEmpty()) {
-                String name = playerNames.getOrDefault(playerId, playerId + "번 플레이어");
-                interruptedGameNotice = name + "님이 나가 게임이 중단되었습니다. ";
-            }
 
         if (message.startsWith("CHAR " + myId + " ")) readyButton.setEnabled(true);
         if (message.equals("READY " + myId)) readyButton.setEnabled(false);
@@ -870,6 +883,7 @@ public class GameClient extends JFrame {
     private void updateGame(String message) {
         if (message.startsWith("ACTION_TIMER ")) showActionTimer(message);
         if (message.startsWith("EVENT ")) {
+            setOverview(false);
             String[] parts = message.split(" ");
             int playerId = Integer.parseInt(parts[1]);
             EventDeck.Card card = events == null ? null : events.get(Integer.parseInt(parts[2]));
@@ -906,6 +920,7 @@ public class GameClient extends JFrame {
             animateRoll(Integer.parseInt(parts[2]));
         }
         if (message.startsWith("MINIGAME ")) {
+            setOverview(false);
             hideTrophyOffer();
             String[] parts = message.split(" ");
             hideMiniGame();
@@ -985,6 +1000,7 @@ public class GameClient extends JFrame {
         }
 
         if (message.startsWith("TROPHY_OFFER ")) {
+            setOverview(false);
             String[] parts = message.split(" ");
             if (parts.length == 5 && Integer.parseInt(parts[1]) == myId) {
                 int price = Integer.parseInt(parts[3]);
@@ -1036,6 +1052,8 @@ public class GameClient extends JFrame {
         }
 
         if (message.startsWith("START ")) {
+            setOverview(false);
+            interruptedGameNotice = "";
             gameStarted = true;
             turnLabel.setText("차례 확인 중");
             balances.clear();
@@ -1052,7 +1070,6 @@ public class GameClient extends JFrame {
             hideTrophyOffer();
             hideActionBar();
             hideMiniGame();
-            interruptedGameNotice = "";
             hideEvent();
             stopRollAnimation();
             gameStarted = false;
