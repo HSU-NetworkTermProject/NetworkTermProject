@@ -987,8 +987,11 @@ public class GameClient extends JFrame {
 
         if (message.startsWith("MOVE ")) {
             String[] parts = message.split(" ");
-            if (parts.length == 3) boardPanel.setPlayerTile(
-                Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
+            if (parts.length == 3) {
+                int playerId = Integer.parseInt(parts[1]);
+                if (playerId == myId) boardPanel.clearChoices();
+                boardPanel.setPlayerTile(playerId, Integer.parseInt(parts[2]));
+            }
         }
 
         if (message.startsWith("TROPHY ")) {
