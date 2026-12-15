@@ -64,6 +64,7 @@ public class GameClient extends JFrame {
     private final JLabel roomLabel = LobbyPresentation.label("방 코드 확인 중", Theme.TITLE);
     private final JButton copyRoomButton = new ActionButton("코드 복사", Theme.BACKGROUND, Theme.INK);
     private final JLabel lobbyHint = LobbyPresentation.label("캐릭터를 선택하세요.", Theme.BOLD);
+    private String interruptedGameNotice = "";
     private final JLabel turnLabel = LobbyPresentation.label("차례 확인 중", Theme.TITLE);
     private final JLabel entranceStatus = LobbyPresentation.label(" ", Theme.BODY);
     private String activeRoomCode = "";
@@ -509,6 +510,7 @@ public class GameClient extends JFrame {
                 suppressCharacterEvents = true;
                 characterBox.setSelectedIndex(0);
                 suppressCharacterEvents = false;
+                interruptedGameNotice = "";
 
                 createButton.setEnabled(true);
                 joinButton.setEnabled(true);
@@ -788,6 +790,10 @@ public class GameClient extends JFrame {
             roomCodeField.setText(message.substring(5));
             updateRoomCode(message.substring(5));
         }
+            if (gameStarted && interruptedGameNotice.isEmpty()) {
+                String name = playerNames.getOrDefault(playerId, playerId + "번 플레이어");
+                interruptedGameNotice = name + "님이 나가 게임이 중단되었습니다. ";
+            }
 
         if (message.startsWith("CHAR " + myId + " ")) readyButton.setEnabled(true);
         if (message.equals("READY " + myId)) readyButton.setEnabled(false);
@@ -840,11 +846,11 @@ public class GameClient extends JFrame {
         startButton.setVisible(host && !gameStarted);
         startButton.setEnabled(host && !gameStarted && joinedPlayers.size() == 4
             && readyPlayers.containsAll(joinedPlayers));
-        lobbyHint.setText(!readyPlayers.contains(myId)
+        lobbyHint.setText(interruptedGameNotice + (!readyPlayers.contains(myId)
             ? (confirmedCharacter == 0 ? "캐릭터를 선택하세요." : "준비하기를 눌러 주세요.")
             : joinedPlayers.size() < 4 ? "참가자 4명이 모이면 게임을 시작할 수 있어요."
             : !readyPlayers.containsAll(joinedPlayers) ? "다른 참가자가 준비 중이에요."
-            : host ? "모두 준비됐어요. 게임을 시작하세요." : "방장이 게임을 시작할 때까지 기다려 주세요.");
+            : host ? "모두 준비됐어요. 게임을 시작하세요." : "방장이 게임을 시작할 때까지 기다려 주세요."));
     }
 
     private void refreshPlayerCards() {
@@ -1046,6 +1052,7 @@ public class GameClient extends JFrame {
             hideTrophyOffer();
             hideActionBar();
             hideMiniGame();
+            interruptedGameNotice = "";
             hideEvent();
             stopRollAnimation();
             gameStarted = false;
