@@ -30,6 +30,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
+import javax.swing.JSlider;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -158,7 +159,16 @@ public class GameClient extends JFrame {
             musicToggle.setText(enabled ? "음악 끄기" : "음악 켜기");
             music.setEnabled(enabled);
         });
-        header.add(musicToggle, BorderLayout.EAST);
+        JSlider musicVolume = new JSlider(0, 100, 70);
+        musicVolume.setPreferredSize(new Dimension(110, 28));
+        musicVolume.setToolTipText("배경음 볼륨");
+        musicVolume.addChangeListener(event -> music.setVolume(musicVolume.getValue()));
+        JPanel musicControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        musicControls.setOpaque(false);
+        musicControls.add(LobbyPresentation.label("볼륨", Theme.SMALL));
+        musicControls.add(musicVolume);
+        musicControls.add(musicToggle);
+        header.add(musicControls, BorderLayout.EAST);
 
         JPanel lobby = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
         lobby.setBackground(Theme.CREAM);
