@@ -68,15 +68,19 @@ final class LobbyPresentation {
         return panel;
     }
 
-    static JPanel playerCard(int seat, String name, int character, boolean host, boolean ready) {
-        JPanel row = new RoundedPanel(12, new Color(250, 251, 249));
+    static JPanel playerCard(int seat, String name, int character, boolean host, boolean ready, boolean self) {
+        JPanel row = new RoundedPanel(12, self ? new Color(224, 239, 255) : new Color(250, 251, 249));
         row.setLayout(new BorderLayout(10, 0));
         row.setBorder(Theme.padding(6, 9, 6, 9));
         JLabel avatar = new JLabel(Mascots.icon(character, 44));
         avatar.setPreferredSize(new Dimension(44, 44));
         row.add(avatar, BorderLayout.WEST);
-        row.add(label(seat + "번  " + (name == null ? "빈자리" : name) + (host ? "  (방장)" : ""), Theme.BOLD),
-            BorderLayout.CENTER);
+        JLabel player = label(seat + "번", Theme.BOLD);
+        player.putClientProperty("html.disable", true);
+        player.setText(seat + "번  " + (name == null ? "빈자리" : name)
+            + (self ? " (나)" : "") + (host ? " (방장)" : ""));
+        if (name == null) player.setForeground(Theme.MUTED);
+        row.add(player, BorderLayout.CENTER);
         if (ready) {
             JLabel status = label("준비 완료", Theme.BOLD);
             status.setForeground(Theme.GREEN.darker());

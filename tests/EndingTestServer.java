@@ -6,7 +6,12 @@ public class EndingTestServer {
         Field random = GameServer.class.getDeclaredField("random");
         random.setAccessible(true);
         random.set(server, new SecureRandom() {
-            @Override public int nextInt(int bound) { return bound == 6 ? 5 : 0; }
+            int rolls;
+            @Override public int nextInt(int bound) {
+                // Move six tiles in round one, then land on trophy tile 7 in round two.
+                if (bound == 6) return rolls++ < 4 ? 5 : 0;
+                return 0;
+            }
         });
         Method run = GameServer.class.getDeclaredMethod("run", int.class);
         run.setAccessible(true);

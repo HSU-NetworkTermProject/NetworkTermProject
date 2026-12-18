@@ -72,7 +72,15 @@ public class FullGameEndCheck {
                         if (message.startsWith("ERROR ")) throw new AssertionError(message);
                         if (message.startsWith("CHOICE " + id + " "))
                             player.send("CHOOSE " + message.split(" ")[4].split("\\|")[0]);
-                        if (message.startsWith("TROPHY_OFFER " + id + " ")) player.send("BUY_TROPHY NO");
+                        if (message.startsWith("TROPHY_OFFER " + id + " ")) {
+                            boolean buy = round == 2 && id == 1;
+                            player.send(buy ? "BUY_TROPHY YES" : "BUY_TROPHY NO");
+                            if (buy) {
+                                String[] offer = message.split(" ");
+                                int remaining = Integer.parseInt(offer[4]) - Integer.parseInt(offer[3]);
+                                player.await(s -> s.equals("STATUS 1 " + remaining + " 1"));
+                            }
+                        }
                         if (message.startsWith("EVENT " + id + " ")) player.send("EVENT_ACK");
                         if (i < 3 && message.equals("TURN " + round + " " + (id + 1))) break;
                         if (i == 3 && message.startsWith("MINIGAME " + round + " ")) break;
@@ -88,7 +96,10 @@ public class FullGameEndCheck {
                 if (gameId != 1) throw new AssertionError("Test server should select reaction game: " + gameId);
                 for (Peer player : players) player.send("MINIGAME_READY");
                 players[0].await(s -> s.startsWith("MINIGAME_START "));
-                for (int i = 0; i < 4; i++) players[i].send("MINIGAME_SCORE " + score(i));
+                for (int i = 0; i < 4; i++) {
+                    int result = round > 1 && i == 0 ? score(4) : score(i);
+                    players[i].send("MINIGAME_SCORE " + result);
+                }
                 players[0].await(s -> s.startsWith("MINIGAME_RESULT " + currentRound + " "));
                 System.out.println("Round " + round + " completed");
             }
@@ -107,8 +118,25 @@ public class FullGameEndCheck {
             }
             if (!Arrays.equals(ranks, FinalRanking.ranks(trophies, coins)))
                 throw new AssertionError("Incorrect final ranks: " + ending);
+            if (trophies[0] != 1 || ranks[0] != 1 || coins[1] <= coins[0] || trophies[1] != 0)
+                throw new AssertionError("Expected trophy winner ahead of a richer player: " + ending);
             Files.writeString(Path.of(args[0], "ending-message.txt"), ending);
             System.out.println("END OK: " + ending);
+            for (Peer player : players) player.send("READY");
+            Set<String> ready = new HashSet<>();
+            while (ready.size() < 4) ready.add(players[0].await(s -> s.startsWith("READY ")));
+            players[0].send("BEGIN");
+            for (Peer player : players) {
+                player.await(s -> s.equals("START 1"));
+                for (int id = 1; id <= 4; id++) {
+                    String move = "MOVE " + id + " 0";
+                    String balance = "STATUS " + id + " 50 0";
+                    player.await(move::equals);
+                    player.await(balance::equals);
+                }
+                player.await(s -> s.equals("TURN 1 1"));
+            }
+            System.out.println("REMATCH OK");
         } finally {
             for (Peer player : players) if (player != null) try { player.close(); } catch (Exception ignored) { }
             server.destroy();

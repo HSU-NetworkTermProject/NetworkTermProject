@@ -53,6 +53,14 @@ public class BoardGamePanel extends JPanel {
     private BufferedImage board;
     private Integer trophyTile;
     private Integer focusedPlayerId;
+    private boolean overview;
+    private int localPlayerId;
+
+    public void setOverview(boolean visible, int playerId) {
+        overview = visible;
+        localPlayerId = playerId;
+        repaint();
+    }
     private int[] choiceTargets = new int[0];
     private int dieFace;
     private double dieProgress = 1;
@@ -66,15 +74,24 @@ public class BoardGamePanel extends JPanel {
         addMouseListener(new MouseAdapter() {
             @Override public void mouseClicked(MouseEvent event) {
                 if (choiceTargets.length > 0) {
+                    int size = choiceArrowSize();
+                    int selected = -1;
+                    double nearest = Double.POSITIVE_INFINITY;
                     for (int target : choiceTargets) {
                         int[] point = tileOnScreen(target);
-                        if (point != null && Math.abs(event.getX() - point[0]) < 35
-                                && event.getY() >= point[1] - 70
-                                && event.getY() <= point[1] + 25) {
-                            clearChoices();
-                            if (choiceAction != null) choiceAction.accept(target);
-                            return;
+                        if (point == null) continue;
+                        int dx = event.getX() - point[0], dy = event.getY() - point[1];
+                        if (Math.abs(dx) <= size && dy >= -2 * size - 5 && dy <= 12) {
+                            double distance = Math.hypot(dx, dy + size);
+                            if (distance < nearest) {
+                                nearest = distance;
+                                selected = target;
+                            }
                         }
+                    }
+                    if (selected >= 0) {
+                        clearChoices();
+                        if (choiceAction != null) choiceAction.accept(selected);
                     }
                     return;
                 }
@@ -280,21 +297,31 @@ public class BoardGamePanel extends JPanel {
         repaint();
     }
 
+    private record View(int left, int top, int width, int height, int sourceX, int sourceY,
+                        int sourceWidth, int sourceHeight, double scale) {}
+
+    private View boardView() {
+        int width = Math.max(1, getWidth()), height = Math.max(1, getHeight());
+        int side = Math.min(width, height);
+        if (overview) {
+            return new View((width - side) / 2, (height - side) / 2, side, side,
+                0, 0, 2048, 2048, side / 2048.0);
+        }
+        double scale = Math.max(side * 1.7, Math.max(width, height)) / 2048.0;
+        int sw = (int) Math.round(width / scale), sh = (int) Math.round(height / scale);
+        int[] center = focusedPlayerId != null && players.containsKey(focusedPlayerId)
+            ? cameraCenter() : new int[] {1024, 1024};
+        return new View(0, 0, width, height, clamp(center[0] - sw / 2, 0, 2048 - sw),
+            clamp(center[1] - sh / 2, 0, 2048 - sh), sw, sh, scale);
+    }
+
     private int[] tileOnScreen(int tileId) {
         int[] point = positions.get(tileId);
         if (point == null) return null;
-        int side = Math.min(getWidth(), getHeight());
-        int sourceSide = focusedPlayerId != null && players.containsKey(focusedPlayerId)
-            ? (int) Math.round(2048 / 1.7) : 2048;
-        int sourceX = 0, sourceY = 0;
-        if (sourceSide < 2048) {
-            int[] center = cameraCenter();
-            sourceX = clamp(center[0] - sourceSide / 2, 0, 2048 - sourceSide);
-            sourceY = clamp(center[1] - sourceSide / 2, 0, 2048 - sourceSide);
-        }
+        View view = boardView();
         return new int[] {
-            (getWidth() - side) / 2 + (int) Math.round((point[0] - sourceX) * side / (double) sourceSide),
-            (getHeight() - side) / 2 + (int) Math.round((point[1] - sourceY) * side / (double) sourceSide)
+            view.left + (int) Math.round((point[0] - view.sourceX) * view.scale),
+            view.top + (int) Math.round((point[1] - view.sourceY) * view.scale)
         };
     }
 
@@ -332,25 +359,18 @@ public class BoardGamePanel extends JPanel {
         Graphics2D g = (Graphics2D) graphics.create();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         int side = Math.min(getWidth(), getHeight());
-        int left = (getWidth() - side) / 2;
-        int top = (getHeight() - side) / 2;
+        View view = boardView();
+        int left = view.left, top = view.top;
         if (board == null) {
             g.setColor(Color.DARK_GRAY);
             g.drawString("보드 이미지를 읽지 못했습니다.", 20, 30);
             g.dispose();
             return;
         }
-        int sourceSide = focusedPlayerId != null && players.containsKey(focusedPlayerId)
-            ? (int) Math.round(2048 / 1.7) : 2048;
-        int sourceX = 0, sourceY = 0;
-        if (sourceSide < 2048) {
-            int[] center = cameraCenter();
-            sourceX = clamp(center[0] - sourceSide / 2, 0, 2048 - sourceSide);
-            sourceY = clamp(center[1] - sourceSide / 2, 0, 2048 - sourceSide);
-        }
-        g.drawImage(board, left, top, left + side, top + side,
-            sourceX, sourceY, sourceX + sourceSide, sourceY + sourceSide, null);
-        double scale = side / (double) sourceSide;
+        int sourceX = view.sourceX, sourceY = view.sourceY;
+        g.drawImage(board, left, top, left + view.width, top + view.height,
+            sourceX, sourceY, sourceX + view.sourceWidth, sourceY + view.sourceHeight, null);
+        double scale = view.scale;
 
         if (rollAvailable) {
             g.setColor(new Color(25, 35, 55, 215));
@@ -373,7 +393,7 @@ public class BoardGamePanel extends JPanel {
             if (p == null) continue;
             int x = left + (int) Math.round((p[0] - sourceX) * scale);
             int y = top + (int) Math.round((p[1] - sourceY) * scale);
-            int size = Math.max(18, side / 28);
+            int size = choiceArrowSize();
             g.setColor(Color.WHITE);
             g.setStroke(new BasicStroke(7));
             g.drawLine(x, y - size * 2, x, y - size / 2);
@@ -393,9 +413,10 @@ public class BoardGamePanel extends JPanel {
             int x = left + (int) Math.round((p[0] + 35 - sourceX) * scale);
             int y = top + (int) Math.round((p[1] - 36 - sourceY) * scale);
             star(g, x, y, Math.max(10, side / 65));
+            if (overview) mapLabel(g, x, y - 14, "트로피");
         }
         Graphics2D pieces = (Graphics2D) g.create();
-        pieces.clipRect(left, top, side, side);
+        pieces.clipRect(left, top, view.width, view.height);
         drawMascots(pieces, left, top, sourceX, sourceY, scale);
         pieces.dispose();
         if (dieFace >= 1 && dieFace <= 6 && dieTile != null) {
@@ -440,6 +461,23 @@ public class BoardGamePanel extends JPanel {
         feet.sort(Comparator.comparingDouble(Foot::y).thenComparingInt(Foot::player));
         for (Foot foot : feet) drawGround(g, foot, size);
         for (Foot foot : feet) drawMascot(g, foot, size);
+        if (overview) for (Foot foot : feet) {
+            if (foot.player() == localPlayerId)
+                mapLabel(g, (int) foot.x(), (int) foot.y() + 16, "나");
+        }
+    }
+
+    private int choiceArrowSize() {
+        return Math.max(18, Math.min(getWidth(), getHeight()) / 28);
+    }
+
+    private void mapLabel(Graphics2D g, int x, int baseline, String text) {
+        g.setFont(new Font("SansSerif", Font.BOLD, 13));
+        int width = g.getFontMetrics().stringWidth(text);
+        g.setColor(new Color(25, 35, 55));
+        g.fillRoundRect(x - width / 2 - 5, baseline - 14, width + 10, 19, 8, 8);
+        g.setColor(Color.WHITE);
+        g.drawString(text, x - width / 2, baseline);
     }
 
     private void drawGround(Graphics2D g, Foot foot, double size) {
