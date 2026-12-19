@@ -428,8 +428,9 @@ public class GameClient extends JFrame {
 
         Dimension available = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
             .getMaximumWindowBounds().getSize();
-        setMinimumSize(new Dimension(Math.min(1040, available.width), Math.min(700, available.height)));
-        setSize(Math.min(1440, available.width), Math.min(900, available.height));
+        // 한 모니터에서 4개 클라이언트를 배치할 수 있도록 분할 화면 기준 크기를 사용한다.
+        setMinimumSize(new Dimension(Math.min(720, available.width), Math.min(480, available.height)));
+        setSize(Math.min(960, available.width), Math.min(540, available.height));
         setLocationRelativeTo(null);
     }
 
