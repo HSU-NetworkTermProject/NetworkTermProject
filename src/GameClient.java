@@ -30,6 +30,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
+import javax.swing.JSlider;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -68,6 +69,16 @@ public class GameClient extends JFrame {
     private final JLabel turnLabel = LobbyPresentation.label("차례 확인 중", Theme.TITLE);
     private final JButton mapButton = new ActionButton("전체 맵");
     private boolean overviewOpen;
+    private final JButton itemButton = new ActionButton("아이템");
+    private final boolean[] inventory = new boolean[3];
+    private javax.swing.JDialog itemDialog;
+    private boolean shopOpen;
+    private final String[] itemNames = {"주사위 눈 선택", "주사위 2배 이벤트", "트로피 위치 변경"};
+    private final String[] itemDescriptions = {
+        "1~6 중 선택한 값이 다음 주사위에 나옵니다.",
+        "다음 주사위 결과의 2배만큼 이동합니다.",
+        "현재 트로피를 다른 후보 칸으로 무작위 이동시킵니다."
+    };
     private final JLabel entranceStatus = LobbyPresentation.label(" ", Theme.BODY);
     private String activeRoomCode = "";
     private final JLabel walletLabel = new JLabel("코인: - / 트로피: -");
@@ -158,7 +169,16 @@ public class GameClient extends JFrame {
             musicToggle.setText(enabled ? "음악 끄기" : "음악 켜기");
             music.setEnabled(enabled);
         });
-        header.add(musicToggle, BorderLayout.EAST);
+        JSlider musicVolume = new JSlider(0, 100, 70);
+        musicVolume.setPreferredSize(new Dimension(110, 28));
+        musicVolume.setToolTipText("배경음 볼륨");
+        musicVolume.addChangeListener(event -> music.setVolume(musicVolume.getValue()));
+        JPanel musicControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        musicControls.setOpaque(false);
+        musicControls.add(LobbyPresentation.label("볼륨", Theme.SMALL));
+        musicControls.add(musicVolume);
+        musicControls.add(musicToggle);
+        header.add(musicControls, BorderLayout.EAST);
 
         JPanel lobby = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
         lobby.setBackground(Theme.CREAM);
@@ -268,6 +288,9 @@ public class GameClient extends JFrame {
         JPanel gameHeader = new JPanel(new BorderLayout());
         gameHeader.add(turnLabel, BorderLayout.CENTER);
         gameHeader.add(mapButton, BorderLayout.EAST);
+        gameHeader.add(itemButton, BorderLayout.WEST);
+        itemButton.setEnabled(false);
+        itemButton.addActionListener(e -> openItems(false));
         mapButton.addActionListener(e -> setOverview(!overviewOpen));
         gameView.add(gameHeader, BorderLayout.NORTH);
         gameView.add(gameArea, BorderLayout.CENTER);
@@ -405,8 +428,9 @@ public class GameClient extends JFrame {
 
         Dimension available = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
             .getMaximumWindowBounds().getSize();
-        setMinimumSize(new Dimension(Math.min(1040, available.width), Math.min(700, available.height)));
-        setSize(Math.min(1440, available.width), Math.min(900, available.height));
+        // 한 모니터에서 4개 클라이언트를 배치할 수 있도록 분할 화면 기준 크기를 사용한다.
+        setMinimumSize(new Dimension(Math.min(720, available.width), Math.min(480, available.height)));
+        setSize(Math.min(960, available.width), Math.min(540, available.height));
         setLocationRelativeTo(null);
     }
 
@@ -880,7 +904,74 @@ public class GameClient extends JFrame {
     }
 
     // 턴 안내와 게임 종료 메시지에 따라 조작 가능 여부를 바꾼다.
+    private void openItems(boolean shop) {
+        if (itemDialog != null) itemDialog.dispose();
+        shopOpen = shop;
+        itemDialog = new javax.swing.JDialog(this, shop ? "캠퍼스 상점" : "보유 아이템", false);
+        JPanel panel = LobbyPresentation.card(new java.awt.GridLayout(0, 1, 8, 8));
+        if (shop) panel.add(new JLabel(walletLabel.getText()));
+        int[] prices = {30, 50, 100};
+        for (int i = 0; i < 3; i++) {
+            final int item = i;
+            JButton action = new ActionButton(itemNames[i] + (shop ? " · " + prices[i] + "코인"
+                : inventory[i] ? " · 보유중 · 사용하기" : " · 미보유중"));
+            action.setEnabled(shop ? !inventory[i] : inventory[i] && itemButton.isEnabled());
+            action.addActionListener(e -> {
+                if (shop) {
+                    if (JOptionPane.showConfirmDialog(itemDialog,
+                            itemNames[item] + "\n" + itemDescriptions[item] + "\n"
+                            + prices[item] + "코인으로 구매할까요? (종류별 최대 1개)",
+                            "구매 확인", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION)
+                        send("BUY_ITEM " + item);
+                    return;
+                }
+                int face = 0;
+                if (item == 0) {
+                    Object selected = JOptionPane.showInputDialog(itemDialog, "원하는 눈을 선택하세요.",
+                        "주사위 눈", JOptionPane.QUESTION_MESSAGE, null, new Integer[]{1,2,3,4,5,6}, 1);
+                    if (selected == null) return;
+                    face = (Integer) selected;
+                }
+                if (JOptionPane.showConfirmDialog(itemDialog, itemNames[item] + "\n"
+                        + itemDescriptions[item] + (item == 0 ? "\n선택한 눈: " + face : "")
+                        + "\n이번 턴의 아이템 사용 기회를 소모합니다. 사용할까요?",
+                        "아이템 사용", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                    send("USE_ITEM " + item + " " + face);
+                    itemDialog.dispose();
+                }
+            });
+            panel.add(action);
+        }
+        JButton close = new ActionButton("닫기");
+        close.addActionListener(e -> { if (shop) send("CLOSE_SHOP"); itemDialog.dispose(); });
+        panel.add(close);
+        itemDialog.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { if (shop) send("CLOSE_SHOP"); }
+        });
+        itemDialog.setContentPane(panel);
+        itemDialog.setSize(370, 300);
+        itemDialog.setLocationRelativeTo(this);
+        itemDialog.setVisible(true);
+    }
+
     private void updateGame(String message) {
+        if (message.startsWith("INVENTORY ")) {
+            String[] parts = message.split(" ");
+            for (int i = 0; i < 3; i++) inventory[i] = Boolean.parseBoolean(parts[i + 2]);
+            if (shopOpen && itemDialog != null && itemDialog.isVisible()) openItems(true);
+        }
+        if (message.equals("SHOP_OPEN")) openItems(true);
+        if (message.equals("SHOP_CLOSE") || message.startsWith("TURN ")
+                || message.startsWith("MINIGAME ") || message.startsWith("END ")
+                || message.startsWith("STOP ") || message.startsWith("ROLL ")) {
+            shopOpen = false;
+            if (itemDialog != null) itemDialog.dispose();
+            itemButton.setEnabled(false);
+        }
+        if (message.startsWith("TURN ")) itemButton.setEnabled(Integer.parseInt(message.split(" ")[2]) == myId);
+        if (message.startsWith("ITEM_USED ")) itemButton.setEnabled(false);
+        if (message.startsWith("DICE_MULTIPLIER "))
+            boardPanel.setDieMultiplier(Integer.parseInt(message.substring(16)));
         if (message.startsWith("ACTION_TIMER ")) showActionTimer(message);
         if (message.startsWith("EVENT ")) {
             setOverview(false);
@@ -972,9 +1063,11 @@ public class GameClient extends JFrame {
             int gameId = Integer.parseInt(parts[2]);
             String[] names = { "", "순발력", "가위바위보", "책 넘기기",
                 "강의실 열쇠 찾기", "캠퍼스 리듬게임" };
+            java.util.List<String[]> sortedEntries = new java.util.ArrayList<>();
+            for (int i = 3; i < parts.length; i++) sortedEntries.add(parts[i].split(":"));
+            sortedEntries.sort(java.util.Comparator.comparingInt(entry -> Integer.parseInt(entry[2])));
             java.util.List<JLabel> results = new java.util.ArrayList<>();
-            for (int i = 3; i < parts.length; i++) {
-                String[] entry = parts[i].split(":");
+            for (String[] entry : sortedEntries) {
                 int id = Integer.parseInt(entry[0]);
                 int score = Integer.parseInt(entry[1]);
                 String result = playerNames.getOrDefault(id, id + "번 플레이어")

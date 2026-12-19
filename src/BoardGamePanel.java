@@ -63,6 +63,8 @@ public class BoardGamePanel extends JPanel {
     }
     private int[] choiceTargets = new int[0];
     private int dieFace;
+    private int dieMultiplier = 1;
+    public void setDieMultiplier(int multiplier) { dieMultiplier = multiplier; repaint(); }
     private double dieProgress = 1;
     private Integer dieTile;
     private boolean rollAvailable;
@@ -264,6 +266,7 @@ public class BoardGamePanel extends JPanel {
     }
 
     public void hideDie() {
+        dieMultiplier = 1;
         dieFace = 0;
         dieTile = null;
         repaint();
@@ -425,6 +428,13 @@ public class BoardGamePanel extends JPanel {
             size += (int) Math.round(size * 0.4 * (1 - dieProgress));
             if (point != null) Dice3DRenderer.draw(g, point[0], point[1],
                 size, dieFace, dieProgress);
+            if (point != null && dieMultiplier == 2) {
+                g.setFont(new Font("SansSerif", Font.BOLD, 24));
+                g.setColor(Color.WHITE);
+                g.drawString("X 2 !!", point[0] + size, point[1]);
+                g.setColor(new Color(220, 55, 65));
+                g.drawString("X 2 !!", point[0] + size + 1, point[1] + 1);
+            }
         }
         g.dispose();
     }

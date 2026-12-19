@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
+import javax.sound.sampled.FloatControl;
 
 final class BackgroundMusic implements AutoCloseable {
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
@@ -14,6 +15,7 @@ final class BackgroundMusic implements AutoCloseable {
     });
     private Clip clip;
     private volatile boolean enabled = true;
+    private volatile int volume = 70;
 
     BackgroundMusic() {
         worker.execute(() -> {
@@ -34,6 +36,7 @@ final class BackgroundMusic implements AutoCloseable {
 
     private void apply() {
         if (clip == null) return;
+        applyVolume();
         if (enabled) {
             if (!clip.isRunning()) clip.loop(Clip.LOOP_CONTINUOUSLY);
         } else {
@@ -41,9 +44,28 @@ final class BackgroundMusic implements AutoCloseable {
         }
     }
 
+    private void applyVolume() {
+        if (clip == null || !clip.isOpen()) return;
+        if (clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
+            FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
+            if (volume == 0) gain.setValue(gain.getMinimum());
+            else {
+                float ratio = volume / 100f;
+                float value = gain.getMinimum()
+                    + (gain.getMaximum() - gain.getMinimum()) * ratio;
+                gain.setValue(Math.min(gain.getMaximum(), Math.max(gain.getMinimum(), value)));
+            }
+        }
+    }
+
     synchronized void setEnabled(boolean enabled) {
         this.enabled = enabled;
         if (!worker.isShutdown()) worker.execute(this::apply);
+    }
+
+    synchronized void setVolume(int volume) {
+        this.volume = Math.max(0, Math.min(100, volume));
+        if (!worker.isShutdown()) worker.execute(this::applyVolume);
     }
 
     @Override public synchronized void close() {

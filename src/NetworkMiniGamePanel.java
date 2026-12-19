@@ -35,6 +35,7 @@ public class NetworkMiniGamePanel extends JPanel {
     private Timer timer;
     private long goTime;
     private int clicks;
+    private long bookDeadline;
     private boolean submitted;
     private final Random random = new Random();
     private int[] keyAnswers;
@@ -49,6 +50,12 @@ public class NetworkMiniGamePanel extends JPanel {
     private final boolean[] notesJudged = new boolean[RHYTHM_CHART.length];
     private int rhythmPerfect;
     private int rhythmGood;
+    private int rhythmBad;
+    private int rhythmMiss;
+    private boolean rhythmKeyDown;
+    private long lastRhythmInput = -1000;
+    private String rhythmFeedback = "";
+    private long rhythmFeedbackAt;
     private RhythmBoard rhythmBoard;
     private Clip rhythmAudio;
     private boolean audioStarted;
@@ -201,7 +208,7 @@ public class NetworkMiniGamePanel extends JPanel {
     }
 
     private void rhythm() {
-        title.setText("캠퍼스 리듬게임 · 내 레인 " + "QWER".charAt(myId - 1));
+        title.setText("캠퍼스 리듬게임 · SPACE");
         status.setText("같은 채보를 보며 자기 레인의 노트에 Space를 누르세요.");
         remove(status);
         JPanel center = new JPanel(new BorderLayout());
@@ -214,8 +221,15 @@ public class NetworkMiniGamePanel extends JPanel {
             .put(KeyStroke.getKeyStroke("pressed SPACE"), "rhythm-hit");
         getActionMap().put("rhythm-hit", new AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) {
+                if (rhythmKeyDown) return;
+                rhythmKeyDown = true;
                 rhythmHit(myId - 1);
             }
+        });
+        getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+            .put(KeyStroke.getKeyStroke("released SPACE"), "rhythm-release");
+        getActionMap().put("rhythm-release", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent event) { rhythmKeyDown = false; }
         });
     }
 
@@ -237,15 +251,17 @@ public class NetworkMiniGamePanel extends JPanel {
             finish(rhythmPerfect + rhythmGood);
             return;
         }
-        StringBuilder upcoming = new StringBuilder();
         for (int i = 0; i < RHYTHM_CHART.length; i++) {
-            if (notesJudged[i] || RHYTHM_CHART[i].time() < elapsed - 250
-                    || RHYTHM_CHART[i].time() > elapsed + 700) continue;
-            if (upcoming.length() > 0) upcoming.append("  ");
-            upcoming.append("QWER".charAt(RHYTHM_CHART[i].lane()));
+            if (!notesJudged[i] && RHYTHM_CHART[i].lane() == myId - 1
+                    && elapsed > RHYTHM_CHART[i].time() + 200) {
+                notesJudged[i] = true;
+                rhythmMiss++;
+                rhythmFeedback = "MISS";
+                rhythmFeedbackAt = elapsed;
+            }
         }
-        status.setText("남은 시간 " + (15 - elapsed / 1000) + "초 · 노트: "
-            + upcoming + " · PERFECT " + rhythmPerfect + " / GOOD " + rhythmGood);
+        status.setText("SPACE · " + (15 - elapsed / 1000) + "초 · PERFECT " + rhythmPerfect
+            + " / GOOD " + rhythmGood + " / BAD " + rhythmBad + " / MISS " + rhythmMiss);
         rhythmBoard.repaint();
     }
 
@@ -253,8 +269,10 @@ public class NetworkMiniGamePanel extends JPanel {
         if (submitted || timer == null) return;
         long elapsed = (System.nanoTime() - rhythmStart) / 1_000_000;
         if (elapsed < 0 || elapsed >= 15000) return;
+        if (elapsed - lastRhythmInput < 250) return;
+        lastRhythmInput = elapsed;
         int closest = -1;
-        long distance = 251;
+        long distance = 201;
         for (int i = 0; i < RHYTHM_CHART.length; i++) {
             long difference = Math.abs(elapsed - RHYTHM_CHART[i].time());
             if (!notesJudged[i] && RHYTHM_CHART[i].lane() == lane && difference < distance) {
@@ -264,10 +282,12 @@ public class NetworkMiniGamePanel extends JPanel {
         }
         if (closest >= 0) {
             notesJudged[closest] = true;
-            if (distance <= 80) rhythmPerfect++;
-            else rhythmGood++;
-            rhythmBoard.repaint();
-        }
+            if (distance <= 60) { rhythmPerfect++; rhythmFeedback = "PERFECT"; }
+            else if (distance <= 130) { rhythmGood++; rhythmFeedback = "GOOD"; }
+            else { rhythmBad++; rhythmFeedback = "BAD"; }
+        } else { rhythmBad++; rhythmFeedback = "BAD"; }
+        rhythmFeedbackAt = elapsed;
+        rhythmBoard.repaint();
     }
 
     private final class RhythmBoard extends JPanel {
@@ -288,11 +308,17 @@ public class NetworkMiniGamePanel extends JPanel {
                 }
                 graphics.setColor(colors[lane]);
                 graphics.drawLine(left, line, right - 2, line);
-                graphics.drawString((lane == myId - 1 ? "내 레인 · " : "")
-                    + "QWER".charAt(lane), left + 12, line + 28);
+                graphics.drawString(lane == myId - 1 ? "내 레인 · SPACE" : (lane + 1) + "번 참가자",
+                    left + 12, line + 28);
             }
             if (rhythmStart == 0) return;
             double elapsed = (System.nanoTime() - rhythmStart) / 1_000_000.0;
+            if (!rhythmFeedback.isEmpty() && elapsed - rhythmFeedbackAt < 600) {
+                graphics.setFont(graphics.getFont().deriveFont(java.awt.Font.BOLD, 20f));
+                graphics.setColor(rhythmFeedback.equals("PERFECT") ? Color.YELLOW
+                    : rhythmFeedback.equals("GOOD") ? Color.GREEN : Color.PINK);
+                graphics.drawString(rhythmFeedback, (myId - 1) * width / 4 + 12, line - 35);
+            }
             for (int i = 0; i < RHYTHM_CHART.length; i++) {
                 CampusRhythmGame.Note note = RHYTHM_CHART[i];
                 double until = note.time() - elapsed;
@@ -368,9 +394,14 @@ public class NetworkMiniGamePanel extends JPanel {
                 timer.stop();
                 timer = null;
                 clicks = 0;
+                bookDeadline = System.nanoTime() + 10_000_000_000L;
                 status.setText("넘긴 페이지: 0");
                 button("책 넘기기", () -> {
                     if (submitted) return;
+                    if (System.nanoTime() >= bookDeadline) {
+                        finish(clicks);
+                        return;
+                    }
                     status.setText("넘긴 페이지: " + ++clicks);
                     send.accept("MINIGAME_COUNT " + clicks);
                 });
@@ -395,9 +426,10 @@ public class NetworkMiniGamePanel extends JPanel {
     }
 
     public void go() {
-        if (gameId != 1 || submitted) return;
-        goTime = System.nanoTime();
+        if (gameId != 1 || submitted || goTime != 0) return;
         status.setText("GO!");
+        status.paintImmediately(0, 0, status.getWidth(), status.getHeight());
+        goTime = System.nanoTime();
         button("수강 신청", () -> finish((int) Math.min(100000,
             (System.nanoTime() - goTime) / 1_000_000)));
     }
