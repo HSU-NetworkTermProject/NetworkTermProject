@@ -29,7 +29,8 @@ public class CampusRhythmGame extends MiniGameFrame {
     private static final int WINDOW = 250;
     private static final long MS = 1_000_000L;
     private static final int TRAVEL = 1200;
-    private static final int BEAT = 500;
+    static final int BEAT = 500;
+    static final double[] MELODY = { 523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880, 698.46 };
     private static final Color[] COLORS = {
         new Color(93, 193, 255), new Color(136, 231, 178),
         new Color(255, 203, 104), new Color(231, 153, 249)
@@ -76,14 +77,14 @@ public class CampusRhythmGame extends MiniGameFrame {
     }
 
     static Note[] makeChart() {
-        int[] offsets = { 0, 500, 750, 1250 };
-        int[] rotations = { 0, 2, 3, 1, 2, 0, 1, 3 };
+        int[] offsets = { 0, BEAT, 2 * BEAT, 3 * BEAT };
+        int[] rotations = { 0, 0, 2, 2, 1, 1, 3 };
         Note[] notes = new Note[rotations.length * offsets.length];
         for (int phrase = 0; phrase < rotations.length; phrase++) {
             for (int slot = 0; slot < offsets.length; slot++) {
                 int lane = (slot + rotations[phrase]) % KEYS.length();
                 notes[phrase * offsets.length + slot] =
-                        new Note(lane, 1000 + phrase * 1750 + offsets[slot]);
+                        new Note(lane, 2 * BEAT + phrase * 4 * BEAT + offsets[slot]);
             }
         }
         return notes;
@@ -283,11 +284,11 @@ public class CampusRhythmGame extends MiniGameFrame {
                 if (custom != null) return custom;
                 int rate = 16_000;
                 byte[] pcm = new byte[rate * DURATION / 1000];
-                int beatSamples = rate * BEAT / 2000;
+                int beatSamples = rate * BEAT / 1000;
                 for (int i = 0; i < pcm.length; i++) {
                     double time = (i % beatSamples) / (double) rate;
                     int beat = i / beatSamples;
-                    double pitch = beat % 8 == 0 ? 880 : beat % 2 == 0 ? 660 : 990;
+                    double pitch = MELODY[beat % MELODY.length];
                     double volume = beat % 2 == 0 ? 55 : 24;
                     pcm[i] = (byte) (volume * Math.min(1, time * 500) * Math.exp(-25 * time)
                             * Math.sin(2 * Math.PI * pitch * time));

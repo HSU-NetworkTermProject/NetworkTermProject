@@ -44,9 +44,11 @@ public class BoardGamePanel extends JPanel {
         advanceMotion(System.nanoTime());
         repaint();
     });
-    private static final long STEP_NS = 155_000_000L;
+    private static final long STEP_NS = 230_000_000L;
+    private static final long CAMERA_NS = 520_000_000L;
     private static final long REWARD_NS = 650_000_000L;
     private record Step(int player, int from, int to) {}
+    private record Camera(int x, int y, int size) {}
     private record Foot(int player, double x, double y, double hop, double squash, double reward) {}
     private long stepStart;
     private boolean covered;
@@ -63,6 +65,11 @@ public class BoardGamePanel extends JPanel {
         localPlayerId = playerId;
         repaint();
     }
+    private Camera previousCamera = new Camera(0, 0, 2048);
+    private long cameraStart;
+    private int rollingPlayer;
+    private int remainingSteps = -1;
+    private boolean countRouteSteps;
     private int[] choiceTargets = new int[0];
     private int dieFace;
     private int dieMultiplier = 1;
@@ -131,6 +138,10 @@ public class BoardGamePanel extends JPanel {
         } else if (previous != tileId) {
             if (steps.isEmpty()) stepStart = System.nanoTime();
             steps.addLast(new Step(playerId, previous, tileId));
+            if (playerId == rollingPlayer && remainingSteps >= 0) {
+                dieFace = 0;
+                dieTile = null;
+            }
         }
         updateMotionTimer();
         repaint();
@@ -139,6 +150,10 @@ public class BoardGamePanel extends JPanel {
     public void setCharacter(int playerId, int character) {
         characters.put(playerId, character);
         repaint();
+    }
+
+    public boolean isMoving() {
+        return !steps.isEmpty();
     }
 
     public void celebrate(int playerId) {
@@ -170,6 +185,7 @@ public class BoardGamePanel extends JPanel {
 
     private void settleMotion() {
         steps.clear();
+        remainingSteps = -1;
         rewards.clear();
         deferredRewards.clear();
         displayedTiles.clear();
@@ -180,6 +196,8 @@ public class BoardGamePanel extends JPanel {
         while (!steps.isEmpty() && now - stepStart >= STEP_NS) {
             Step step = steps.removeFirst();
             displayedTiles.put(step.player(), step.to());
+            if (countRouteSteps && step.player() == rollingPlayer && remainingSteps > 0
+                && isRouteStep(step)) remainingSteps--;
             stepStart += STEP_NS;
         }
         rewards.values().removeIf(start -> now - start >= REWARD_NS);
@@ -211,6 +229,9 @@ public class BoardGamePanel extends JPanel {
     }
 
     public void focusPlayer(int playerId) {
+        long now = System.nanoTime();
+        previousCamera = camera(now);
+        cameraStart = now;
         focusedPlayerId = playerId;
         repaint();
     }
@@ -260,6 +281,13 @@ public class BoardGamePanel extends JPanel {
         repaint();
     }
 
+    public void revealRoll(int playerId, int face) {
+        rollingPlayer = playerId;
+        remainingSteps = face;
+        countRouteSteps = !festivalRules.containsKey(playerId);
+        showDie(face);
+    }
+
     public void rollDie(int result, double progress) {
         if (dieFace == 0 && focusedPlayerId != null) dieTile = players.get(focusedPlayerId);
         dieFace = result;
@@ -269,6 +297,7 @@ public class BoardGamePanel extends JPanel {
 
     public void hideDie() {
         dieMultiplier = 1;
+        remainingSteps = -1;
         dieFace = 0;
         dieTile = null;
         repaint();
@@ -312,12 +341,9 @@ public class BoardGamePanel extends JPanel {
             return new View((width - side) / 2, (height - side) / 2, side, side,
                 0, 0, 2048, 2048, side / 2048.0);
         }
-        double scale = Math.max(side * 1.7, Math.max(width, height)) / 2048.0;
-        int sw = (int) Math.round(width / scale), sh = (int) Math.round(height / scale);
-        int[] center = focusedPlayerId != null && players.containsKey(focusedPlayerId)
-            ? cameraCenter() : new int[] {1024, 1024};
-        return new View(0, 0, width, height, clamp(center[0] - sw / 2, 0, 2048 - sw),
-            clamp(center[1] - sh / 2, 0, 2048 - sh), sw, sh, scale);
+        Camera camera = camera(System.nanoTime());
+        return new View((width - side) / 2, (height - side) / 2, side, side,
+            camera.x(), camera.y(), camera.size(), camera.size(), side / (double) camera.size());
     }
 
     private int[] tileOnScreen(int tileId) {
@@ -330,11 +356,27 @@ public class BoardGamePanel extends JPanel {
         };
     }
 
-    private int[] cameraCenter() {
+    private Camera camera(long now) {
+        if (focusedPlayerId == null || !players.containsKey(focusedPlayerId)) return new Camera(0, 0, 2048);
         Step moving = steps.peekFirst();
         int followedPlayer = moving == null ? focusedPlayerId : moving.player();
-        double[] xy = worldFoot(followedPlayer, System.nanoTime());
-        return new int[] {(int) Math.round(xy[0]), (int) Math.round(xy[1])};
+        double[] xy = worldFoot(followedPlayer, now);
+        int size = 1205;
+        int x = clamp((int) Math.round(xy[0]) - size / 2, 0, 2048 - size);
+        int y = clamp((int) Math.round(xy[1]) - size / 2, 0, 2048 - size);
+        double t = Math.min(1, (now - cameraStart) / (double) CAMERA_NS);
+        double eased = t * t * (3 - 2 * t);
+        return new Camera(interpolate(previousCamera.x(), x, eased),
+            interpolate(previousCamera.y(), y, eased), interpolate(previousCamera.size(), size, eased));
+    }
+
+    private static int interpolate(int from, int to, double progress) {
+        return (int) Math.round(from + (to - from) * progress);
+    }
+
+    private boolean isRouteStep(Step step) {
+        return java.util.Arrays.stream(routeTargets.getOrDefault(step.from(), new int[0]))
+            .anyMatch(to -> to == step.to());
     }
 
     private double progress(long now) {
@@ -350,8 +392,7 @@ public class BoardGamePanel extends JPanel {
         int[] b = positions.get(step.to());
         double t = Math.min(1, progress(now) / .80);
         // Festival transfers and card teleports arrive as a single server MOVE without a route edge.
-        boolean onRoute = java.util.Arrays.stream(routeTargets.get(step.from())).anyMatch(to -> to == step.to());
-        if (!onRoute) {
+        if (!isRouteStep(step)) {
             int[] point = t < .5 ? a : b;
             return new double[] {point[0], point[1]};
         }
@@ -438,6 +479,17 @@ public class BoardGamePanel extends JPanel {
                 g.setColor(new Color(220, 55, 65));
                 g.drawString("X 2 !!", point[0] + size + 1, point[1] + 1);
             }
+        }
+        if (remainingSteps >= 0) {
+            String caption = countRouteSteps && dieFace == 0
+                ? "남은 이동 " + remainingSteps + "칸" : "주사위 " + remainingSteps;
+            g.setFont(Theme.TITLE);
+            int width = g.getFontMetrics().stringWidth(caption) + 32;
+            int x = left + (side - width) / 2;
+            g.setColor(Theme.INK);
+            g.fillRoundRect(x, top + 12, width, 44, 18, 18);
+            g.setColor(Color.WHITE);
+            g.drawString(caption, x + 16, top + 43);
         }
         g.dispose();
     }

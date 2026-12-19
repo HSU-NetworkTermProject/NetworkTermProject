@@ -15,6 +15,7 @@ final class BackgroundMusic implements AutoCloseable {
     });
     private Clip clip;
     private volatile boolean enabled = true;
+    private volatile boolean paused;
     private volatile int volume = 70;
 
     BackgroundMusic() {
@@ -37,7 +38,7 @@ final class BackgroundMusic implements AutoCloseable {
     private void apply() {
         if (clip == null) return;
         applyVolume();
-        if (enabled) {
+        if (enabled && !paused) {
             if (!clip.isRunning()) clip.loop(Clip.LOOP_CONTINUOUSLY);
         } else {
             clip.stop();
@@ -66,6 +67,11 @@ final class BackgroundMusic implements AutoCloseable {
     synchronized void setVolume(int volume) {
         this.volume = Math.max(0, Math.min(100, volume));
         if (!worker.isShutdown()) worker.execute(this::applyVolume);
+    }
+
+    synchronized void setPaused(boolean paused) {
+        this.paused = paused;
+        if (!worker.isShutdown()) worker.execute(this::apply);
     }
 
     @Override public synchronized void close() {
