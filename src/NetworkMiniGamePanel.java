@@ -58,6 +58,11 @@ public class NetworkMiniGamePanel extends JPanel {
     private JLabel rpsLeft;
     private JLabel rpsRight;
     private final JLabel scoreboard = new JLabel("", SwingConstants.CENTER);
+    private final JLabel illustration = new JLabel("", SwingConstants.CENTER);
+    private final JPanel artCenter = new JPanel(new BorderLayout(0, 2));
+    private Timer artTimer;
+    private long lastPageFlip;
+    private static final Color ACTION = new Color(46, 69, 108);
 
     public NetworkMiniGamePanel(int round, int gameId, int myId,
             Consumer<String> send, IntFunction<String> playerName, Runnable onReturn) {
@@ -66,7 +71,7 @@ public class NetworkMiniGamePanel extends JPanel {
         this.send = send;
         this.playerName = playerName;
         this.onReturn = onReturn;
-        setOpaque(true);
+        setOpaque(gameId != 1 && gameId != 3 && gameId != 4);
         setBackground(Theme.CREAM);
         setBorder(Theme.padding(12, 14, 12, 14));
         title.setFont(Theme.TITLE);
@@ -88,8 +93,21 @@ public class NetworkMiniGamePanel extends JPanel {
         else rhythm();
     }
 
+    @Override protected void paintComponent(Graphics graphics) {
+        super.paintComponent(graphics);
+        if (!isOpaque()) {
+            java.awt.Graphics2D card = (java.awt.Graphics2D) graphics.create();
+            card.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            card.setColor(getBackground());
+            card.fillRoundRect(0, 0, getWidth(), getHeight(), 36, 36);
+            card.dispose();
+        }
+    }
+
     private void button(String label, Runnable action) {
-        JButton button = new JButton(label);
+        JButton button = gameId == 1 || gameId == 3 || gameId == 4
+            ? primaryButton(label) : new JButton(label);
         button.addActionListener(event -> action.run());
         buttons.add(button);
         buttons.revalidate();
@@ -104,6 +122,7 @@ public class NetworkMiniGamePanel extends JPanel {
 
     private void reaction() {
         title.setText("수강 신청 순발력");
+        showIllustration("enroll/wait", 182, BorderLayout.NORTH);
         status.setText("네 명이 준비하면 같은 GO 신호가 표시됩니다.");
         readyButton();
     }
@@ -125,6 +144,9 @@ public class NetworkMiniGamePanel extends JPanel {
 
     private void bookFlip() {
         title.setText("전공책 빨리 넘기기");
+        showIllustration("book/idle", 190, BorderLayout.SOUTH);
+        scoreboard.setForeground(Theme.INK);
+        scoreboard.setFont(Theme.BOLD);
         status.setText("네 명이 준비하면 10초 동안 동시에 책을 넘깁니다.");
         for (int id = 1; id <= 4; id++) bookCounts.put(id, 0);
         bookCount(myId, 0);
@@ -133,24 +155,67 @@ public class NetworkMiniGamePanel extends JPanel {
 
     private void classroomKeys() {
         title.setText("강의실 열쇠 찾기");
+        showIllustration(null, 0, BorderLayout.NORTH);
         keyAnswers = ClassroomKeyGame.generateAnswers(random);
         status.setText("각자 다른 퍼즐을 풉니다. 준비를 누르면 함께 시작합니다.");
         readyButton();
     }
 
+    private JButton primaryButton(String label) {
+        ActionButton button = new ActionButton(label, ACTION, Color.WHITE) {
+            @Override protected void paintComponent(Graphics graphics) {
+                graphics.setColor(!isEnabled() ? Theme.MUTED
+                    : getModel().isPressed() ? ACTION.darker() : ACTION);
+                graphics.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
+                super.paintComponent(graphics);
+            }
+        };
+        button.setOpaque(false);
+        button.setContentAreaFilled(false);
+        button.setPreferredSize(new Dimension(181, 42));
+        return button;
+    }
+
+    private void showIllustration(String image, int size, String statusPosition) {
+        remove(status);
+        artCenter.setOpaque(false);
+        artCenter.add(status, statusPosition);
+        artCenter.add(illustration, BorderLayout.CENTER);
+        add(artCenter, BorderLayout.CENTER);
+        if (image != null) illustration.setIcon(MiniGameArt.icon(image, size));
+    }
+
+    private void animatePage() {
+        long now = System.nanoTime();
+        boolean rapid = lastPageFlip != 0 && now - lastPageFlip < 190_000_000L;
+        lastPageFlip = now;
+        illustration.setIcon(MiniGameArt.icon(rapid ? "book/rapid" : "book/flip", 190));
+        if (artTimer == null) {
+            artTimer = new Timer(180, event -> illustration.setIcon(MiniGameArt.icon("book/idle", 190)));
+            artTimer.setRepeats(false);
+        }
+        artTimer.restart();
+    }
+
     private void drawKeys() {
-        if (submitted) return;
         clearButtons();
-        buttons.setLayout(new GridLayout(3, 1, 6, 6));
+        buttons.setLayout(new BorderLayout(0, 2));
         int openedCount = 0;
         for (boolean opened : roomsOpened) if (opened) openedCount++;
-        status.setText("강의실을 열어 보세요. 시도 " + keyAttempts + "회 / 열린 강의실 "
+        status.setText("시도 " + keyAttempts + "회  ·  열린 강의실 "
             + openedCount + "/3");
         JPanel roomButtons = new JPanel(new GridLayout(1, 3, 6, 0));
+        roomButtons.setOpaque(false);
         for (int i = 0; i < 3; i++) {
             final int room = i;
             JButton button = new JButton("강의실 " + (char) ('A' + i)
-                + (roomsOpened[i] ? " (열림)" : i == selectedRoom ? " ✓" : ""));
+                + (i == selectedRoom ? " ✓" : ""));
+            var door = MiniGameArt.icon(roomsOpened[i] ? "room/open" : "room/closed", 120);
+            button.setIcon(door);
+            button.setDisabledIcon(door);
+            button.setVerticalTextPosition(SwingConstants.BOTTOM);
+            button.setHorizontalTextPosition(SwingConstants.CENTER);
+            styleArtChoice(button, i == selectedRoom);
             button.setEnabled(!roomsOpened[i]);
             button.addActionListener(event -> {
                 selectedRoom = room;
@@ -159,12 +224,21 @@ public class NetworkMiniGamePanel extends JPanel {
             });
             roomButtons.add(button);
         }
-        buttons.add(roomButtons);
+        var previous = ((BorderLayout) artCenter.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+        if (previous != null) artCenter.remove(previous);
+        artCenter.add(roomButtons, BorderLayout.CENTER);
+        artCenter.revalidate();
+        artCenter.repaint();
         JPanel keyButtons = new JPanel(new GridLayout(1, 6, 6, 0));
+        keyButtons.setOpaque(false);
         for (int i = 0; i < 6; i++) {
             final int key = i;
-            JButton button = new JButton("열쇠 " + (i + 1)
-                + (selectedRoom >= 0 && failedKeys[selectedRoom][i] ? " (실패)" : ""));
+            boolean failed = selectedRoom >= 0 && failedKeys[selectedRoom][i];
+            JButton button = new JButton((i + 1) + (failed ? " ×" : ""));
+            var keyIcon = MiniGameArt.icon("room/key" + (i + 1), 37);
+            button.setIcon(keyIcon);
+            if (!keysUsed[i] && !failed) button.setDisabledIcon(keyIcon);
+            styleArtChoice(button, i == selectedKey);
             button.setEnabled(selectedRoom >= 0 && !keysUsed[i]
                 && !failedKeys[selectedRoom][i]);
             button.addActionListener(event -> {
@@ -173,31 +247,75 @@ public class NetworkMiniGamePanel extends JPanel {
             });
             keyButtons.add(button);
         }
-        buttons.add(keyButtons);
-        JButton attempt = new JButton("열쇠 사용" + (selectedKey < 0 ? "" : " · " + (selectedKey + 1)));
+        buttons.add(keyButtons, BorderLayout.NORTH);
+        JButton attempt = primaryButton("열쇠 사용");
         attempt.setEnabled(selectedKey >= 0);
         attempt.addActionListener(event -> tryKey());
-        buttons.add(attempt);
+        JPanel actionRow = new JPanel();
+        actionRow.setOpaque(false);
+        actionRow.add(attempt);
+        buttons.add(actionRow, BorderLayout.SOUTH);
         buttons.revalidate();
         buttons.repaint();
+    }
+
+    private void styleArtChoice(JButton button, boolean selected) {
+        button.setContentAreaFilled(selected);
+        button.setBackground(new Color(218, 232, 250));
+        button.setForeground(Theme.INK);
+        button.setFont(Theme.BOLD);
+        button.setMargin(new java.awt.Insets(0, 0, 0, 0));
+        button.setBorderPainted(false);
     }
 
     private void tryKey() {
         if (selectedRoom < 0 || selectedKey < 0) return;
         keyAttempts++;
         if (ClassroomKeyGame.matches(keyAnswers, selectedRoom, selectedKey)) {
+            int openingRoom = selectedRoom;
             roomsOpened[selectedRoom] = true;
             keysUsed[selectedKey] = true;
             selectedRoom = -1;
-            if (roomsOpened[0] && roomsOpened[1] && roomsOpened[2]) {
-                finish(keyAttempts);
-                return;
-            }
+            selectedKey = -1;
+            drawKeys();
+            JPanel doors = (JPanel) ((BorderLayout) artCenter.getLayout()).getLayoutComponent(BorderLayout.CENTER);
+            animateDoor((JButton) doors.getComponent(openingRoom));
+            if (roomsOpened[0] && roomsOpened[1] && roomsOpened[2]) finish(keyAttempts);
+            return;
         } else {
             failedKeys[selectedRoom][selectedKey] = true;
         }
         selectedKey = -1;
         drawKeys();
+    }
+
+    private void animateDoor(JButton door) {
+        var closed = MiniGameArt.icon("room/closed", 120);
+        var open = MiniGameArt.icon("room/open", 120);
+        long start = System.nanoTime();
+        door.setDisabledIcon(new javax.swing.Icon() {
+            public int getIconWidth() { return 120; }
+            public int getIconHeight() { return 120; }
+            public void paintIcon(java.awt.Component component, Graphics graphics, int x, int y) {
+                closed.paintIcon(component, graphics, x, y);
+                double progress = Math.min(1, (System.nanoTime() - start) / 300_000_000.0);
+                Graphics reveal = graphics.create();
+                reveal.clipRect(x, y, (int) (120 * progress), 120);
+                // Composite against the panel so the old door cannot show through transparent pixels.
+                reveal.setColor(Theme.CREAM);
+                reveal.fillRect(x, y, 120, 120);
+                open.paintIcon(component, reveal, x, y);
+                reveal.dispose();
+            }
+        });
+        Timer animation = new Timer(16, event -> {
+            door.repaint();
+            if (System.nanoTime() - start >= 300_000_000L) {
+                door.setDisabledIcon(open);
+                ((Timer) event.getSource()).stop();
+            }
+        });
+        animation.start();
     }
 
     private void rhythm() {
@@ -328,6 +446,11 @@ public class NetworkMiniGamePanel extends JPanel {
         if (submitted) return;
         submitted = true;
         clearButtons();
+        if (gameId == 1) {
+            illustration.setIcon(MiniGameArt.icon("enroll/success", 182));
+            status.setForeground(new Color(28, 122, 69));
+            status.setFont(Theme.BOLD);
+        }
         status.setText("기록 " + score + (gameId == 1 ? "ms" : "")
             + " 제출 완료. 다른 플레이어를 기다리는 중...");
         send.accept("MINIGAME_SCORE " + score);
@@ -372,6 +495,8 @@ public class NetworkMiniGamePanel extends JPanel {
                 button("책 넘기기", () -> {
                     if (submitted) return;
                     status.setText("넘긴 페이지: " + ++clicks);
+                    animatePage();
+                    bookCount(myId, clicks);
                     send.accept("MINIGAME_COUNT " + clicks);
                 });
                 timer = new Timer(10000, end -> {
@@ -398,17 +523,25 @@ public class NetworkMiniGamePanel extends JPanel {
         if (gameId != 1 || submitted) return;
         goTime = System.nanoTime();
         status.setText("GO!");
+        status.setForeground(new Color(191, 57, 36));
+        status.setFont(Theme.TITLE);
+        illustration.setIcon(MiniGameArt.icon("enroll/go", 182));
         button("수강 신청", () -> finish((int) Math.min(100000,
             (System.nanoTime() - goTime) / 1_000_000)));
     }
 
     public void bookCount(int playerId, int count) {
+        if (playerId == myId) count = Math.max(count, clicks);
         bookCounts.put(playerId, count);
         StringBuilder ranking = new StringBuilder("<html><b>실시간 순위</b><br>");
-        bookCounts.entrySet().stream()
+        var ordered = bookCounts.entrySet().stream()
             .sorted((a, b) -> Integer.compare(b.getValue(), a.getValue()))
-            .forEach(entry -> ranking.append(playerName.apply(entry.getKey()))
-                .append(" ").append(entry.getValue()).append("회<br>"));
+            .toList();
+        for (int i = 0; i < ordered.size(); i++) {
+            var entry = ordered.get(i);
+            ranking.append(i + 1).append(". ").append(playerName.apply(entry.getKey()))
+                .append(" ").append(entry.getValue()).append("회<br>");
+        }
         scoreboard.setText(ranking.append("</html>").toString());
     }
 
@@ -490,6 +623,7 @@ public class NetworkMiniGamePanel extends JPanel {
 
     public void stopGame() {
         if (timer != null) timer.stop();
+        if (artTimer != null) artTimer.stop();
         if (rhythmAudio != null) {
             rhythmAudio.stop();
             rhythmAudio.close();
