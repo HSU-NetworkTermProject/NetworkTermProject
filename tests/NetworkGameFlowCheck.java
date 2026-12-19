@@ -347,3 +347,5 @@ public class NetworkGameFlowCheck {
         }
     }
 }
+                    mini.getActionMap().get("rhythm-release").actionPerformed(
+                        new ActionEvent(mini, ActionEvent.ACTION_PERFORMED, "SPACE"));
