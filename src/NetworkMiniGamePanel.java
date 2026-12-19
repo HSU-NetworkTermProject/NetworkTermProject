@@ -556,6 +556,9 @@ public class NetworkMiniGamePanel extends JPanel {
         status.setForeground(new Color(191, 57, 36));
         status.setFont(Theme.TITLE);
         illustration.setIcon(MiniGameArt.icon("enroll/go", 182));
+        artCenter.doLayout();
+        artCenter.paintImmediately(0, 0, artCenter.getWidth(), artCenter.getHeight());
+        goTime = System.nanoTime();
         button("수강 신청", () -> finish((int) Math.min(100000,
             (System.nanoTime() - goTime) / 1_000_000)));
     }
