@@ -2,6 +2,7 @@ import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
@@ -9,6 +10,7 @@ import java.awt.RenderingHints;
 import java.awt.Cursor;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.Path2D;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -411,17 +413,18 @@ public class BoardGamePanel extends JPanel {
             g.drawString(Integer.toString(i + 1), x + size / 2, y - size);
         }
 
-        if (trophyTile != null && positions.containsKey(trophyTile)) {
-            int[] p = positions.get(trophyTile);
-            int x = left + (int) Math.round((p[0] + 35 - sourceX) * scale);
-            int y = top + (int) Math.round((p[1] - 36 - sourceY) * scale);
-            star(g, x, y, Math.max(10, side / 65));
-            if (overview) mapLabel(g, x, y - 14, "트로피");
-        }
         Graphics2D pieces = (Graphics2D) g.create();
         pieces.clipRect(left, top, view.width, view.height);
         drawMascots(pieces, left, top, sourceX, sourceY, scale);
         pieces.dispose();
+        if (trophyTile != null && positions.containsKey(trophyTile)) {
+            int[] p = positions.get(trophyTile);
+            int x = left + (int) Math.round((p[0] + 15 - sourceX) * scale);
+            int y = top + (int) Math.round((p[1] - 15 - sourceY) * scale);
+            int size = Math.max(18, (int) Math.round(48 * scale));
+            drawTrophy(g, x, y, size);
+            if (overview) mapLabel(g, x, y - size / 2 - 9, "트로피");
+        }
         if (dieFace >= 1 && dieFace <= 6 && dieTile != null) {
             int[] point = tileOnScreen(dieTile);
             int size = Math.max(27, side / 16);
@@ -534,6 +537,35 @@ public class BoardGamePanel extends JPanel {
 
     private static int clamp(int value, int minimum, int maximum) {
         return Math.max(minimum, Math.min(maximum, value));
+    }
+
+    private static void drawTrophy(Graphics2D graphics, int x, int y, int size) {
+        Graphics2D g = (Graphics2D) graphics.create();
+        g.translate(x - size / 2.0, y - size / 2.0);
+        g.scale(size / 32.0, size / 32.0);
+        Color outline = new Color(79, 43, 17);
+        Color gold = new Color(255, 191, 35);
+        for (int width : new int[] {5, 2}) {
+            g.setColor(width == 5 ? outline : gold);
+            g.setStroke(new BasicStroke(width));
+            g.drawRoundRect(3, 6, 26, 10, 9, 9);
+            g.drawLine(16, 19, 16, 25);
+        }
+        Path2D cup = new Path2D.Double();
+        cup.moveTo(7, 3);
+        cup.lineTo(25, 3);
+        cup.curveTo(25, 27, 7, 27, 7, 3);
+        cup.closePath();
+        g.setPaint(new GradientPaint(10, 6, new Color(255, 243, 130), 22, 12, new Color(245, 150, 8)));
+        g.fill(cup);
+        g.setColor(outline);
+        g.draw(cup);
+        g.fillRoundRect(7, 24, 18, 7, 3, 3);
+        g.setColor(gold);
+        g.fillRect(11, 26, 10, 3);
+        g.setColor(Color.WHITE);
+        g.drawLine(11, 7, 12, 11);
+        g.dispose();
     }
 
     private static void star(Graphics2D g, int x, int y, int radius) {
