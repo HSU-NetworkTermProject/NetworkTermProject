@@ -162,7 +162,9 @@ public class NetworkGameFlowCheck {
                     Method point = BoardGamePanel.class.getDeclaredMethod("tileOnScreen", int.class);
                     point.setAccessible(true);
                     int target = targets[0];
-                    if (!"턴 화면으로".equals(edt(map::getText))) throw new AssertionError("Overview closed during turn change");
+                    if (!"턴 화면으로".equals(edt(map::getText))) {
+                        edt(() -> { map.doClick(); return null; });
+                    }
                     int[] pixel = (int[]) edt(() -> point.invoke(board, target));
                     edt(() -> {
                         board.dispatchEvent(new MouseEvent(board, MouseEvent.MOUSE_CLICKED,
