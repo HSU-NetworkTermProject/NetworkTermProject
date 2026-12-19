@@ -1062,9 +1062,11 @@ public class GameClient extends JFrame {
             int gameId = Integer.parseInt(parts[2]);
             String[] names = { "", "순발력", "가위바위보", "책 넘기기",
                 "강의실 열쇠 찾기", "캠퍼스 리듬게임" };
+            java.util.List<String[]> sortedEntries = new java.util.ArrayList<>();
+            for (int i = 3; i < parts.length; i++) sortedEntries.add(parts[i].split(":"));
+            sortedEntries.sort(java.util.Comparator.comparingInt(entry -> Integer.parseInt(entry[2])));
             java.util.List<JLabel> results = new java.util.ArrayList<>();
-            for (int i = 3; i < parts.length; i++) {
-                String[] entry = parts[i].split(":");
+            for (String[] entry : sortedEntries) {
                 int id = Integer.parseInt(entry[0]);
                 int score = Integer.parseInt(entry[1]);
                 String result = playerNames.getOrDefault(id, id + "번 플레이어")
