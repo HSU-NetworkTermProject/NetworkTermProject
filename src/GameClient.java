@@ -69,6 +69,16 @@ public class GameClient extends JFrame {
     private final JLabel turnLabel = LobbyPresentation.label("차례 확인 중", Theme.TITLE);
     private final JButton mapButton = new ActionButton("전체 맵");
     private boolean overviewOpen;
+    private final JButton itemButton = new ActionButton("아이템");
+    private final boolean[] inventory = new boolean[3];
+    private javax.swing.JDialog itemDialog;
+    private boolean shopOpen;
+    private final String[] itemNames = {"주사위 눈 선택", "주사위 2배 이벤트", "트로피 위치 변경"};
+    private final String[] itemDescriptions = {
+        "1~6 중 선택한 값이 다음 주사위에 나옵니다.",
+        "다음 주사위 결과의 2배만큼 이동합니다.",
+        "현재 트로피를 다른 후보 칸으로 무작위 이동시킵니다."
+    };
     private final JLabel entranceStatus = LobbyPresentation.label(" ", Theme.BODY);
     private String activeRoomCode = "";
     private final JLabel walletLabel = new JLabel("코인: - / 트로피: -");
@@ -278,6 +288,9 @@ public class GameClient extends JFrame {
         JPanel gameHeader = new JPanel(new BorderLayout());
         gameHeader.add(turnLabel, BorderLayout.CENTER);
         gameHeader.add(mapButton, BorderLayout.EAST);
+        gameHeader.add(itemButton, BorderLayout.WEST);
+        itemButton.setEnabled(false);
+        itemButton.addActionListener(e -> openItems(false));
         mapButton.addActionListener(e -> setOverview(!overviewOpen));
         gameView.add(gameHeader, BorderLayout.NORTH);
         gameView.add(gameArea, BorderLayout.CENTER);
@@ -890,7 +903,74 @@ public class GameClient extends JFrame {
     }
 
     // 턴 안내와 게임 종료 메시지에 따라 조작 가능 여부를 바꾼다.
+    private void openItems(boolean shop) {
+        if (itemDialog != null) itemDialog.dispose();
+        shopOpen = shop;
+        itemDialog = new javax.swing.JDialog(this, shop ? "캠퍼스 상점" : "보유 아이템", false);
+        JPanel panel = LobbyPresentation.card(new java.awt.GridLayout(0, 1, 8, 8));
+        if (shop) panel.add(new JLabel(walletLabel.getText()));
+        int[] prices = {30, 50, 100};
+        for (int i = 0; i < 3; i++) {
+            final int item = i;
+            JButton action = new ActionButton(itemNames[i] + (shop ? " · " + prices[i] + "코인"
+                : inventory[i] ? " · 보유중 · 사용하기" : " · 미보유중"));
+            action.setEnabled(shop ? !inventory[i] : inventory[i] && itemButton.isEnabled());
+            action.addActionListener(e -> {
+                if (shop) {
+                    if (JOptionPane.showConfirmDialog(itemDialog,
+                            itemNames[item] + "\n" + itemDescriptions[item] + "\n"
+                            + prices[item] + "코인으로 구매할까요? (종류별 최대 1개)",
+                            "구매 확인", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION)
+                        send("BUY_ITEM " + item);
+                    return;
+                }
+                int face = 0;
+                if (item == 0) {
+                    Object selected = JOptionPane.showInputDialog(itemDialog, "원하는 눈을 선택하세요.",
+                        "주사위 눈", JOptionPane.QUESTION_MESSAGE, null, new Integer[]{1,2,3,4,5,6}, 1);
+                    if (selected == null) return;
+                    face = (Integer) selected;
+                }
+                if (JOptionPane.showConfirmDialog(itemDialog, itemNames[item] + "\n"
+                        + itemDescriptions[item] + (item == 0 ? "\n선택한 눈: " + face : "")
+                        + "\n이번 턴의 아이템 사용 기회를 소모합니다. 사용할까요?",
+                        "아이템 사용", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
+                    send("USE_ITEM " + item + " " + face);
+                    itemDialog.dispose();
+                }
+            });
+            panel.add(action);
+        }
+        JButton close = new ActionButton("닫기");
+        close.addActionListener(e -> { if (shop) send("CLOSE_SHOP"); itemDialog.dispose(); });
+        panel.add(close);
+        itemDialog.addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override public void windowClosing(java.awt.event.WindowEvent e) { if (shop) send("CLOSE_SHOP"); }
+        });
+        itemDialog.setContentPane(panel);
+        itemDialog.setSize(370, 300);
+        itemDialog.setLocationRelativeTo(this);
+        itemDialog.setVisible(true);
+    }
+
     private void updateGame(String message) {
+        if (message.startsWith("INVENTORY ")) {
+            String[] parts = message.split(" ");
+            for (int i = 0; i < 3; i++) inventory[i] = Boolean.parseBoolean(parts[i + 2]);
+            if (shopOpen && itemDialog != null && itemDialog.isVisible()) openItems(true);
+        }
+        if (message.equals("SHOP_OPEN")) openItems(true);
+        if (message.equals("SHOP_CLOSE") || message.startsWith("TURN ")
+                || message.startsWith("MINIGAME ") || message.startsWith("END ")
+                || message.startsWith("STOP ") || message.startsWith("ROLL ")) {
+            shopOpen = false;
+            if (itemDialog != null) itemDialog.dispose();
+            itemButton.setEnabled(false);
+        }
+        if (message.startsWith("TURN ")) itemButton.setEnabled(Integer.parseInt(message.split(" ")[2]) == myId);
+        if (message.startsWith("ITEM_USED ")) itemButton.setEnabled(false);
+        if (message.startsWith("DICE_MULTIPLIER "))
+            boardPanel.setDieMultiplier(Integer.parseInt(message.substring(16)));
         if (message.startsWith("ACTION_TIMER ")) showActionTimer(message);
         if (message.startsWith("EVENT ")) {
             setOverview(false);

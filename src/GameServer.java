@@ -229,6 +229,15 @@ public class GameServer {
             case "ROLL":
                 roll(player);
                 break;
+            case "BUY_ITEM":
+                buyItem(player, value);
+                break;
+            case "USE_ITEM":
+                useItem(player, value);
+                break;
+            case "CLOSE_SHOP":
+                if (player.shopping) { player.shopping = false; finishTurn(); }
+                break;
             case "BEGIN":
                 begin(player);
                 break;
@@ -334,6 +343,12 @@ public class GameServer {
             participant.trophyCount = 0;
             participant.pendingEvent = null;
             participant.festivalState = 0;
+            java.util.Arrays.fill(participant.items, false);
+            participant.shopping = false;
+            participant.waitingRoll = false;
+            participant.diceItem = 0;
+            participant.itemUsed = false;
+            inventory(participant);
             broadcast("MOVE " + participant.id + " 0");
             broadcast("STATUS " + participant.id + " " + participant.coins
                 + " " + participant.trophyCount);
@@ -343,14 +358,57 @@ public class GameServer {
         announceTurn();
     }
 
+    private void inventory(Player player) {
+        player.send("INVENTORY " + player.coins + " " + player.items[0] + " "
+            + player.items[1] + " " + player.items[2]);
+    }
+
+    private void buyItem(Player player, String value) {
+        if (!started || players.get(turn) != player || !player.shopping) return;
+        int item;
+        try { item = Integer.parseInt(value); } catch (NumberFormatException e) { return; }
+        if (item < 0 || item > 2) return;
+        int price = new int[] {30, 50, 100}[item];
+        if (player.items[item] || player.coins < price) return;
+        player.coins -= price;
+        player.items[item] = true;
+        broadcast("STATUS " + player.id + " " + player.coins + " " + player.trophyCount);
+        inventory(player);
+    }
+
+    private void useItem(Player player, String value) {
+        if (!started || miniGameId != 0 || players.get(turn) != player
+                || !player.waitingRoll || player.festivalState != 0 || player.itemUsed) return;
+        String[] parts = value.split(" ");
+        int item, face = 0;
+        try {
+            item = Integer.parseInt(parts[0]);
+            if (parts.length > 1) face = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException e) { return; }
+        if (item < 0 || item > 2 || !player.items[item]) return;
+        if (item < 2 && player.diceItem != 0) return;
+        if (item == 0 && (face < 1 || face > 6)) return;
+        player.items[item] = false;
+        player.itemUsed = true;
+        if (item == 0) player.diceItem = face;
+        if (item == 1) player.diceItem = -1;
+        if (item == 2) broadcast("TROPHY " + trophies.relocate());
+        inventory(player);
+        player.send("ITEM_USED " + item);
+    }
+
     private void roll(Player player) {
         if (!started || miniGameId != 0 || players.get(turn) != player || player.pendingSteps > 0
-                || player.pendingTrophyOffer || player.pendingEvent != null) {
+                || player.pendingTrophyOffer || player.pendingEvent != null || !player.waitingRoll) {
             player.send("ERROR NOT_YOUR_TURN");
             return;
         }
 
-        int dice = random.nextInt(6) + 1;
+        player.waitingRoll = false;
+        int dice = player.diceItem > 0 ? player.diceItem : random.nextInt(6) + 1;
+        int multiplier = player.diceItem == -1 ? 2 : 1;
+        player.diceItem = 0;
+        broadcast("DICE_MULTIPLIER " + multiplier);
         broadcast("ROLL " + player.id + " " + dice);
         if (player.festivalState == 1) {
             if ((dice % 2 == 1) == player.festivalOdd) {
@@ -365,7 +423,7 @@ public class GameServer {
             finishTurn();
             return;
         }
-        player.pendingSteps = dice;
+        player.pendingSteps = dice * multiplier;
         advance(player);
     }
 
@@ -411,6 +469,18 @@ public class GameServer {
             broadcast("MOVE " + player.id + " " + player.tileId);
         }
 
+        if (player.tileId == 10 || player.tileId == 22) {
+            player.tileId = player.tileId == 10 ? 22 : 10;
+            broadcast("MOVE " + player.id + " " + player.tileId);
+        }
+        if (player.tileId == 27) {
+            player.shopping = true;
+            player.send("SHOP_OPEN");
+            responseTimer(player, "SHOP", RESPONSE_SECONDS, () -> {
+                if (player.shopping) { player.shopping = false; player.send("SHOP_CLOSE"); finishTurn(); }
+            });
+            return;
+        }
         if (events.isEventTile(player.tileId)) {
             player.pendingEvent = events.draw(random);
             broadcast("EVENT " + player.id + " " + player.pendingEvent.id());
@@ -539,6 +609,8 @@ public class GameServer {
             finishTurn();
             return;
         }
+        current.waitingRoll = true;
+        current.itemUsed = false;
         broadcast("TURN " + round + " " + current.id);
         responseTimer(current, "ROLL", RESPONSE_SECONDS, () -> {
             if (miniGameId == 0 && players.get(turn) == current && current.pendingSteps == 0
@@ -762,6 +834,11 @@ public class GameServer {
         boolean pendingTrophyOffer;
         EventDeck.Card pendingEvent;
         int festivalState; // 0: normal, 1: roll for escape, 2: return next turn
+        final boolean[] items = new boolean[3];
+        boolean shopping;
+        boolean waitingRoll;
+        int diceItem;
+        boolean itemUsed;
         int festivalReturnTile;
         boolean festivalOdd;
         long responseToken;
