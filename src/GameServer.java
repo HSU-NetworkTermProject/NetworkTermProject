@@ -654,7 +654,9 @@ public class GameServer {
                     if (!started || miniGameId != game || round != activeRound) return;
                     if (game == 1) broadcast("MINIGAME_GO");
                     for (Player participant : players) {
-                        responseTimer(participant, "SCORE", game == 5 ? 15 : RESPONSE_SECONDS, () -> {
+                        // Allow the client's full play duration plus time for score delivery.
+                        int scoreWait = game == 3 ? 15 : game == 5 ? 18 : RESPONSE_SECONDS;
+                        responseTimer(participant, "SCORE", scoreWait, () -> {
                             if (miniGameId == game && !miniScores.containsKey(participant.id))
                                 submitMiniGame(participant, Integer.toString(game == 1 ? 100000
                                     : game == 4 ? 18 : 0));
@@ -832,13 +834,13 @@ public class GameServer {
         int coins;
         int trophyCount;
         boolean pendingTrophyOffer;
-        EventDeck.Card pendingEvent;
-        int festivalState; // 0: normal, 1: roll for escape, 2: return next turn
         final boolean[] items = new boolean[3];
         boolean shopping;
         boolean waitingRoll;
         int diceItem;
         boolean itemUsed;
+        EventDeck.Card pendingEvent;
+        int festivalState; // 0: normal, 1: roll for escape, 2: return next turn
         int festivalReturnTile;
         boolean festivalOdd;
         long responseToken;

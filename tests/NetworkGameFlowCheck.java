@@ -250,7 +250,10 @@ public class NetworkGameFlowCheck {
                     matches++;
                 }
             }
-            bots[0].await(s -> s.startsWith("MINIGAME_RESULT "));
+            String miniResult = bots[0].await(s -> s.startsWith("MINIGAME_RESULT "));
+            System.out.println(miniResult);
+            if (gameId == 3 && !miniResult.contains("4:65:1:50"))
+                throw new AssertionError("Expected 65 pages, first place and 50 coins: " + miniResult);
             waitFor(() -> (boolean) edt(() -> {
                 JPanel buttons = (JPanel) field(NetworkMiniGamePanel.class, "buttons").get(mini);
                 return buttons.getComponentCount() > 0
@@ -312,13 +315,20 @@ public class NetworkGameFlowCheck {
                 JPanel buttons = (JPanel) field(NetworkMiniGamePanel.class, "buttons").get(mini);
                 return buttons.getComponentCount() > 0;
             }), "reaction GO button");
+            long shown = (long) edt(() -> field(NetworkMiniGamePanel.class, "goTime").get(mini));
+            if (shown == 0) throw new AssertionError("Missing local GO timestamp");
+            Thread.sleep(200);
             clickMiniButton(mini, 0);
+            long reaction = (System.nanoTime() - shown) / 1_000_000;
+            System.out.println("Local GO to click observed within " + reaction + " ms");
         } else if (gameId == 3) {
             waitFor(() -> (boolean) edt(() -> {
                 JPanel buttons = (JPanel) field(NetworkMiniGamePanel.class, "buttons").get(mini);
                 return buttons.getComponentCount() > 0;
             }), "book button");
-            for (int i = 0; i < 5; i++) clickMiniButton(mini, 0);
+            for (int i = 0; i < 65; i++) clickMiniButton(mini, 0);
+            if ((int) edt(() -> field(NetworkMiniGamePanel.class, "clicks").get(mini)) != 65)
+                throw new AssertionError("Book count stopped before 65");
             waitFor(() -> (boolean) edt(() -> field(NetworkMiniGamePanel.class, "submitted").get(mini)), "book score");
         } else if (gameId == 4) {
             waitFor(() -> (boolean) edt(() -> {
@@ -340,6 +350,8 @@ public class NetworkGameFlowCheck {
                 edt(() -> {
                     mini.getActionMap().get("rhythm-hit").actionPerformed(
                         new ActionEvent(mini, ActionEvent.ACTION_PERFORMED, "SPACE"));
+                    mini.getActionMap().get("rhythm-release").actionPerformed(
+                        new ActionEvent(mini, ActionEvent.ACTION_PERFORMED, "SPACE"));
                     return null;
                 });
             }
@@ -347,5 +359,3 @@ public class NetworkGameFlowCheck {
         }
     }
 }
-                    mini.getActionMap().get("rhythm-release").actionPerformed(
-                        new ActionEvent(mini, ActionEvent.ACTION_PERFORMED, "SPACE"));
