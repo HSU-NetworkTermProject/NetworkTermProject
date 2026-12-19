@@ -139,8 +139,8 @@ public class NetworkMiniGamePanel extends JPanel {
         status.setText("대진을 기다리는 중...");
         remove(status);
         JPanel arena = new JPanel(new GridLayout(1, 3, 12, 0));
-        rpsLeft = new JLabel("👊", SwingConstants.CENTER);
-        rpsRight = new JLabel("👊", SwingConstants.CENTER);
+        rpsLeft = new JLabel("대기", SwingConstants.CENTER);
+        rpsRight = new JLabel("대기", SwingConstants.CENTER);
         rpsLeft.setFont(rpsLeft.getFont().deriveFont(Font.BOLD, 64f));
         rpsRight.setFont(rpsRight.getFont().deriveFont(Font.BOLD, 64f));
         arena.add(rpsLeft);
@@ -360,6 +360,7 @@ public class NetworkMiniGamePanel extends JPanel {
         }
         if (rhythmAudio != null && !audioStarted) {
             audioStarted = true;
+            rhythmAudio.setMicrosecondPosition(Math.min(elapsed * 1000, rhythmAudio.getMicrosecondLength()));
             rhythmAudio.start();
         }
         if (elapsed >= 15000) {
@@ -452,13 +453,17 @@ public class NetworkMiniGamePanel extends JPanel {
     private void prepareRhythmAudio() {
         try {
             int rate = 16000;
+            int samplesPerBeat = rate * CampusRhythmGame.BEAT / 1000;
+            double[] melody = CampusRhythmGame.MELODY;
             byte[] pcm = new byte[rate * 15];
             for (int i = 0; i < pcm.length; i++) {
-                double beatTime = (i % 4000) / (double) rate;
-                int beat = i / 4000;
-                double pitch = beat % 4 == 0 ? 880 : beat % 2 == 0 ? 660 : 990;
-                pcm[i] = (byte) (50 * Math.exp(-25 * beatTime)
-                    * Math.sin(2 * Math.PI * pitch * beatTime));
+                double beatTime = (i % samplesPerBeat) / (double) rate;
+                int beat = i / samplesPerBeat;
+                double pitch = melody[beat % melody.length];
+                double attack = Math.min(1, beatTime * 120);
+                pcm[i] = (byte) (attack * (52 * Math.exp(-8 * beatTime)
+                    * Math.sin(2 * Math.PI * pitch * beatTime)
+                    + 27 * Math.exp(-30 * beatTime) * Math.sin(2 * Math.PI * 68 * beatTime)));
             }
             rhythmAudio = AudioSystem.getClip();
             rhythmAudio.open(new AudioFormat(rate, 8, 1, true, false), pcm, 0, pcm.length);
@@ -585,19 +590,18 @@ public class NetworkMiniGamePanel extends JPanel {
         title.setText(number == 3 ? "가위바위보 3·4위 결정전"
             : number == 4 ? "가위바위보 결승전"
             : "가위바위보 준결승 " + number + "/2");
-        rpsLeft.setText("👊");
-        rpsRight.setText("👊");
-        status.setText("<html><div style='text-align:center'>" + playerName.apply(first)
-            + "  👊  VS  👊  " + playerName.apply(second) + "<br>선택 대기 중</div></html>");
+        rpsLeft.setText("대기");
+        rpsRight.setText("대기");
+        status.setText(playerName.apply(first) + "  VS  " + playerName.apply(second) + " · 선택 대기 중");
         if (myId == first || myId == second) {
             buttons.setLayout(new GridLayout(1, 3, 8, 8));
-            String[] labels = { "✌ 가위", "✊ 바위", "✋ 보" };
+            String[] labels = { "가위", "바위", "보" };
             for (int choice = 0; choice < 3; choice++) {
                 final int selected = choice;
                 button(labels[choice], () -> {
                     clearButtons();
-                    if (myId == first) rpsLeft.setText(new String[] { "✌", "✊", "✋" }[selected]);
-                    else rpsRight.setText(new String[] { "✌", "✊", "✋" }[selected]);
+                    if (myId == first) rpsLeft.setText(labels[selected]);
+                    else rpsRight.setText(labels[selected]);
                     status.setText("선택 완료 · 상대 선택을 기다리는 중");
                     send.accept("RPS_CHOICE " + selected);
                 });
@@ -615,15 +619,13 @@ public class NetworkMiniGamePanel extends JPanel {
     }
 
     public void rpsReveal(int first, int firstChoice, int second, int secondChoice, int winner) {
-        String[] icons = { "✌", "✊", "✋" };
+        String[] choices = { "가위", "바위", "보" };
         scoreboard.setText("");
-        rpsLeft.setText(icons[firstChoice]);
-        rpsRight.setText(icons[secondChoice]);
-        status.setText("<html><div style='text-align:center'>" + playerName.apply(first)
-            + " " + icons[firstChoice] + "  VS  " + icons[secondChoice] + " "
-            + playerName.apply(second) + "<br>"
-            + (winner == 0 ? "무승부 · 재경기" : playerName.apply(winner) + " 승리")
-            + "</div></html>");
+        rpsLeft.setText(choices[firstChoice]);
+        rpsRight.setText(choices[secondChoice]);
+        status.setText(playerName.apply(first) + " (" + choices[firstChoice] + ")  VS  "
+            + playerName.apply(second) + " (" + choices[secondChoice] + ")");
+        scoreboard.setText(winner == 0 ? "무승부 · 재경기" : playerName.apply(winner) + " 승리");
     }
 
     public void showWaiting(int count, int total) {
