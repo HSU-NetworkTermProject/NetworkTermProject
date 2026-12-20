@@ -1,5 +1,7 @@
 # Compiled class file
 *.class
+.build/
+.codex-build-check/
 
 # Log file
 *.log

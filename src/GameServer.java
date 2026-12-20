@@ -46,6 +46,7 @@ public class GameServer {
         thread.setDaemon(true);
         return thread;
     });
+    private final java.util.List<Integer> keyFinishOrder = new java.util.ArrayList<>();
     private final java.util.Set<Integer> miniReady = new java.util.HashSet<>();
     private final int[] rpsBracket = new int[MAX_PLAYERS];
     private final java.util.Map<Integer, Integer> rpsChoices = new java.util.HashMap<>();
@@ -428,7 +429,8 @@ public class GameServer {
     }
 
     private void choose(Player player, String value) {
-        if (!started || miniGameId != 0 || players.get(turn) != player || player.pendingSteps <= 0) {
+        if (!started || miniGameId != 0 || players.get(turn) != player || player.pendingSteps <= 0
+                || player.pendingTrophyOffer) {
             player.send("ERROR NOT_YOUR_TURN");
             return;
         }
@@ -445,7 +447,7 @@ public class GameServer {
         player.tileId = chosen;
         player.pendingSteps--;
         broadcast("MOVE " + player.id + " " + chosen);
-        advance(player);
+        if (player.pendingSteps == 0 || !offerTrophy(player)) advance(player);
     }
 
     private void advance(Player player) {
@@ -467,6 +469,7 @@ public class GameServer {
             player.tileId = options[0];
             player.pendingSteps--;
             broadcast("MOVE " + player.id + " " + player.tileId);
+            if (player.pendingSteps > 0 && offerTrophy(player)) return;
         }
 
         if (player.tileId == 10 || player.tileId == 22) {
@@ -497,6 +500,10 @@ public class GameServer {
     }
 
     private void offerTrophyOrFinish(Player player) {
+        if (!offerTrophy(player)) finishTurn();
+    }
+
+    private boolean offerTrophy(Player player) {
         Integer activeTrophy = trophies.activeTileId();
         if (activeTrophy != null && activeTrophy == player.tileId) {
             player.pendingTrophyOffer = true;
@@ -506,10 +513,9 @@ public class GameServer {
                 if (miniGameId == 0 && players.get(turn) == player && player.pendingTrophyOffer)
                     buyTrophy(player, "NO");
             });
-            return;
+            return true;
         }
-
-        finishTurn();
+        return false;
     }
 
     private void acknowledgeEvent(Player player) {
@@ -561,6 +567,8 @@ public class GameServer {
             return;
         }
         player.pendingTrophyOffer = false;
+        player.responseToken++;
+        player.send("TROPHY_OFFER_CLOSED");
         if (value.equals("YES")) {
             if (player.coins < TROPHY_PRICE) {
                 player.send("ERROR NOT_ENOUGH_COINS");
@@ -574,7 +582,8 @@ public class GameServer {
                 broadcast("TROPHY " + (nextTrophy == null ? "NONE" : nextTrophy));
             }
         }
-        finishTurn();
+        if (player.pendingSteps > 0) advance(player);
+        else finishTurn();
     }
 
     private void finishTurn() {
@@ -585,15 +594,8 @@ public class GameServer {
             miniGameId = random.nextInt(5) + 1;
             miniScores.clear();
             miniReady.clear();
+            keyFinishOrder.clear();
             broadcast("MINIGAME " + round + " " + miniGameId);
-            if (miniGameId == 2) beginRps();
-            else for (Player participant : players) {
-                int game = miniGameId;
-                responseTimer(participant, "READY", RESPONSE_SECONDS, () -> {
-                    if (miniGameId == game && !miniReady.contains(participant.id))
-                        readyMiniGame(participant);
-                });
-            }
             return;
         }
         announceTurn();
@@ -634,14 +636,17 @@ public class GameServer {
             player.send("ERROR INVALID_MINIGAME_SCORE");
             return;
         }
+        if (miniGameId == 4 && System.nanoTime() < miniStartNanos) return;
         miniScores.put(player.id, score);
-        broadcast("MINIGAME_WAIT " + miniScores.size() + " " + MAX_PLAYERS);
-        if (miniScores.size() != MAX_PLAYERS) return;
+        if (miniGameId == 4) keyFinishOrder.add(player.id);
+        int finishTarget = miniGameId == 4 ? 3 : MAX_PLAYERS;
+        broadcast("MINIGAME_WAIT " + miniScores.size() + " " + finishTarget);
+        if (miniScores.size() < finishTarget) return;
         finishMiniGame();
     }
 
     private void readyMiniGame(Player player) {
-        if (!started || miniGameId == 0 || miniGameId == 2
+        if (!started || miniGameId == 0
                 || !miniReady.add(player.id)) return;
         broadcast("MINIGAME_READY_COUNT " + miniReady.size() + " " + MAX_PLAYERS);
         if (miniReady.size() == MAX_PLAYERS) {
@@ -652,6 +657,11 @@ public class GameServer {
             miniClock.schedule(() -> {
                 synchronized (GameServer.this) {
                     if (!started || miniGameId != game || round != activeRound) return;
+                    if (game == 2) {
+                        beginRps();
+                        return;
+                    }
+                    if (game == 4) return;
                     if (game == 1) broadcast("MINIGAME_GO");
                     for (Player participant : players) {
                         // Allow the client's full play duration plus time for score delivery.
@@ -659,7 +669,7 @@ public class GameServer {
                         responseTimer(participant, "SCORE", scoreWait, () -> {
                             if (miniGameId == game && !miniScores.containsKey(participant.id))
                                 submitMiniGame(participant, Integer.toString(game == 1 ? 100000
-                                    : game == 4 ? 18 : 0));
+                                    : 0));
                         });
                     }
                 }
@@ -776,9 +786,15 @@ public class GameServer {
     private void finishMiniGame() {
         int[] scores = new int[MAX_PLAYERS];
         if (miniGameId != 2) {
-            for (int i = 0; i < MAX_PLAYERS; i++) scores[i] = miniScores.get(players.get(i).id);
+            for (int i = 0; i < MAX_PLAYERS; i++) scores[i] = miniScores.getOrDefault(players.get(i).id, 0);
         }
         int[] ranks = miniGameId == 2 ? rpsPlacements : MiniGameRanking.ranks(miniGameId, scores);
+        if (miniGameId == 4) {
+            for (int i = 0; i < MAX_PLAYERS; i++) {
+                int place = keyFinishOrder.indexOf(players.get(i).id);
+                ranks[i] = place < 0 ? MAX_PLAYERS : place + 1;
+            }
+        }
         StringBuilder results = new StringBuilder("MINIGAME_RESULT " + round + " " + miniGameId);
         for (int i = 0; i < MAX_PLAYERS; i++) {
             Player participant = players.get(i);

@@ -11,7 +11,7 @@ import javax.swing.Icon;
 final class Mascots {
     private record Sprite(BufferedImage image, int footX) {}
     private static final String[] NAMES = {
-        "캐릭터 선택", "초록 마스코트", "HSU 고양이", "남색 후드", "닭 듀오"
+        "캐릭터 선택", "상찌", "한성냥이", "상상부기", "꼬꼬 & 꾸꾸"
     };
     private static final Sprite[] SPRITES = new Sprite[NAMES.length];
 
