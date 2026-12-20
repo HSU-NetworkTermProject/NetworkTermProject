@@ -1,7 +1,12 @@
 import java.awt.*;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import javax.imageio.ImageIO;
 import javax.swing.*;
 
@@ -9,6 +14,9 @@ final class LobbyPresentation {
     private static final Path IMAGES = Path.of("assets", "ui");
     private static final BufferedImage PATTERN = load("cream-pattern.png");
     private static final BufferedImage MAP = load("campus-board-map.png");
+    private static final List<PreviewTile> PREVIEW_TILES = loadPreviewTiles();
+
+    private record PreviewTile(int x, int y, int radius, String description) {}
     private static final Icon[] LOBBY_AVATARS = {
         null, avatar("green"), avatar("cat"), avatar("boogi"), avatar("duo")
     };
@@ -53,22 +61,73 @@ final class LobbyPresentation {
     static JPanel preview() {
         JPanel panel = card(new BorderLayout(0, 8));
         panel.add(label("메인 캠퍼스", Theme.TITLE), BorderLayout.NORTH);
-        panel.add(new JComponent() {
-            @Override protected void paintComponent(Graphics g) {
-                if (MAP == null || getWidth() <= 0 || getHeight() <= 0) return;
+        JComponent map = new JComponent() {
+            private Rectangle imageBounds() {
                 double scale = Math.min((double) getWidth() / MAP.getWidth(),
                     (double) getHeight() / MAP.getHeight());
                 int width = (int) (MAP.getWidth() * scale);
                 int height = (int) (MAP.getHeight() * scale);
+                return new Rectangle((getWidth() - width) / 2, (getHeight() - height) / 2,
+                    width, height);
+            }
+
+            @Override public String getToolTipText(MouseEvent event) {
+                if (MAP == null) return null;
+                Rectangle bounds = imageBounds();
+                if (!bounds.contains(event.getPoint())) return null;
+                // Tile measurements use the original 2048 × 2048 board.
+                double x = (event.getX() - bounds.x) * 2048.0 / bounds.width;
+                double y = (event.getY() - bounds.y) * 2048.0 / bounds.height;
+                for (PreviewTile tile : PREVIEW_TILES) {
+                    if (Point.distance(x, y, tile.x(), tile.y()) <= tile.radius() + 12)
+                        return tile.description();
+                }
+                return null;
+            }
+
+            @Override protected void paintComponent(Graphics g) {
+                if (MAP == null) return;
+                Rectangle bounds = imageBounds();
                 Graphics2D copy = (Graphics2D) g.create();
                 copy.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                copy.drawImage(MAP, (getWidth() - width) / 2, (getHeight() - height) / 2,
-                    width, height, null);
+                copy.drawImage(MAP, bounds.x, bounds.y, bounds.width, bounds.height, null);
                 copy.dispose();
             }
-        }, BorderLayout.CENTER);
-        panel.add(label("10라운드 · 트로피와 코인으로 최종 순위 결정", Theme.BODY), BorderLayout.SOUTH);
+        };
+        ToolTipManager.sharedInstance().registerComponent(map);
+        panel.add(map, BorderLayout.CENTER);
+        panel.add(label("10라운드 · 트로피와 코인으로 순위 결정 · 칸에 마우스를 올려 설명 보기",
+            Theme.BODY), BorderLayout.SOUTH);
         return panel;
+    }
+
+    private static List<PreviewTile> loadPreviewTiles() {
+        Path board = Path.of("assets", "board");
+        try {
+            Map<String, String> descriptions = new HashMap<>();
+            for (String row : Files.readAllLines(board.resolve("board_tiles_preset.csv")).stream().skip(1).toList()) {
+                String[] fields = row.replace("\"", "").split(",");
+                String description = switch (fields[2]) {
+                    case "START" -> "출발 칸 · 모든 플레이어가 여기서 시작합니다.";
+                    case "EVENT" -> "이벤트 칸 · 도착하면 이벤트 카드를 뽑습니다.";
+                    case "PORTAL" -> "이동 칸 · 도착하면 짝이 되는 이동 칸으로 갑니다.";
+                    case "SHOP" -> "상점 칸 · 도착하면 코인으로 아이템을 살 수 있습니다.";
+                    case "FESTIVAL_HOLDING" -> "축제 칸 · 이벤트로 이동하며 주사위로 탈출을 시도합니다.";
+                    default -> Boolean.parseBoolean(fields[3])
+                        ? "트로피 후보 칸 · 활성화되면 지나갈 때도 트로피를 살 수 있습니다."
+                        : "일반 칸 · 별도 효과 없이 이동합니다.";
+                };
+                descriptions.put(fields[0], fields[0] + "번 " + description);
+            }
+            return Files.readAllLines(board.resolve("board_tiles_measured.csv")).stream().skip(1)
+                .map(row -> row.split(",", -1))
+                .map(fields -> new PreviewTile(Integer.parseInt(fields[1]), Integer.parseInt(fields[2]),
+                    Integer.parseInt(fields[3]), descriptions.get(fields[0])))
+                .toList();
+        } catch (IOException error) {
+            System.err.println("Board preview: " + error.getMessage());
+            return List.of();
+        }
     }
 
     static JPanel playerCard(int seat, String name, int character, boolean host, boolean ready, boolean self) {

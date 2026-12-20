@@ -86,7 +86,7 @@ public class NetworkMiniGamePanel extends JPanel {
         status.setFont(Theme.BOLD);
         status.setForeground(Theme.INK);
         buttons.setOpaque(false);
-        setPreferredSize(new Dimension(560, gameId == 5 ? 500 : 340));
+        setPreferredSize(new Dimension(560, gameId == 5 ? 500 : gameId == 4 ? 400 : 340));
         setLayout(new BorderLayout(8, 8));
         title.setText("라운드 " + round + " 미니게임");
         add(title, BorderLayout.NORTH);
@@ -136,7 +136,7 @@ public class NetworkMiniGamePanel extends JPanel {
 
     private void rockPaperScissors() {
         title.setText("강의실 가위바위보");
-        status.setText("대진을 기다리는 중...");
+        status.setText("네 명이 준비하면 대진을 시작합니다.");
         remove(status);
         JPanel arena = new JPanel(new GridLayout(1, 3, 12, 0));
         rpsLeft = new JLabel("대기", SwingConstants.CENTER);
@@ -147,6 +147,7 @@ public class NetworkMiniGamePanel extends JPanel {
         arena.add(status);
         arena.add(rpsRight);
         add(arena, BorderLayout.CENTER);
+        readyButton();
     }
 
     private void bookFlip() {
@@ -164,7 +165,7 @@ public class NetworkMiniGamePanel extends JPanel {
         title.setText("강의실 열쇠 찾기");
         showIllustration(null, 0, BorderLayout.NORTH);
         keyAnswers = ClassroomKeyGame.generateAnswers(random);
-        status.setText("각자 다른 퍼즐을 풉니다. 준비를 누르면 함께 시작합니다.");
+        status.setText("강의실 3곳을 먼저 열면 순위를 얻습니다. 3위까지 정해지면 종료합니다.");
         readyButton();
     }
 
@@ -217,7 +218,7 @@ public class NetworkMiniGamePanel extends JPanel {
             final int room = i;
             JButton button = new JButton("강의실 " + (char) ('A' + i)
                 + (i == selectedRoom ? " ✓" : ""));
-            var door = MiniGameArt.icon(roomsOpened[i] ? "room/open" : "room/closed", 120);
+            var door = MiniGameArt.icon(roomsOpened[i] ? "room/open" : "room/closed", 96);
             button.setIcon(door);
             button.setDisabledIcon(door);
             button.setVerticalTextPosition(SwingConstants.BOTTOM);
@@ -297,20 +298,20 @@ public class NetworkMiniGamePanel extends JPanel {
     }
 
     private void animateDoor(JButton door) {
-        var closed = MiniGameArt.icon("room/closed", 120);
-        var open = MiniGameArt.icon("room/open", 120);
+        var closed = MiniGameArt.icon("room/closed", 96);
+        var open = MiniGameArt.icon("room/open", 96);
         long start = System.nanoTime();
         door.setDisabledIcon(new javax.swing.Icon() {
-            public int getIconWidth() { return 120; }
-            public int getIconHeight() { return 120; }
+            public int getIconWidth() { return 96; }
+            public int getIconHeight() { return 96; }
             public void paintIcon(java.awt.Component component, Graphics graphics, int x, int y) {
                 closed.paintIcon(component, graphics, x, y);
                 double progress = Math.min(1, (System.nanoTime() - start) / 300_000_000.0);
                 Graphics reveal = graphics.create();
-                reveal.clipRect(x, y, (int) (120 * progress), 120);
+                reveal.clipRect(x, y, (int) (96 * progress), 96);
                 // Composite against the panel so the old door cannot show through transparent pixels.
                 reveal.setColor(Theme.CREAM);
-                reveal.fillRect(x, y, 120, 120);
+                reveal.fillRect(x, y, 96, 96);
                 open.paintIcon(component, reveal, x, y);
                 reveal.dispose();
             }
@@ -501,6 +502,10 @@ public class NetworkMiniGamePanel extends JPanel {
 
     public void start(int delay) {
         clearButtons();
+        if (gameId == 2) {
+            status.setText("곧 대진을 시작합니다.");
+            return;
+        }
         if (gameId == 4) {
             status.setText("열쇠 찾기 시작까지 3초");
             timer = new Timer(delay, event -> {

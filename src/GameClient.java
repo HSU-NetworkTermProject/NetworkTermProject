@@ -636,7 +636,7 @@ public class GameClient extends JFrame {
     private static boolean isGameProgress(String message) {
         return message.startsWith("ROLL ") || message.startsWith("MOVE ") || message.startsWith("CHOICE ")
             || message.startsWith("TURN ") || message.startsWith("TROPHY ")
-            || message.startsWith("TROPHY_OFFER ") || message.startsWith("TROPHY_COLLECT ")
+            || message.equals("TROPHY_OFFER_CLOSED") || message.startsWith("TROPHY_OFFER ") || message.startsWith("TROPHY_COLLECT ")
             || message.startsWith("STATUS ")
             || message.startsWith("MINIGAME ") || message.startsWith("MINIGAME_")
             || message.startsWith("RPS_") || message.startsWith("EVENT ")
@@ -1131,6 +1131,11 @@ public class GameClient extends JFrame {
                 if (id == myId) walletLabel.setText("코인: " + next[0] + " / 트로피: " + next[1]);
                 refreshPlayerInfo();
             }
+        }
+
+        if (message.equals("TROPHY_OFFER_CLOSED")) {
+            hideTrophyOffer();
+            hideActionBar();
         }
 
         if (message.startsWith("TROPHY_OFFER ")) {
